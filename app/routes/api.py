@@ -1,4 +1,4 @@
-"""REST API endpoints for Books, Users, Loans, Health, and Analytics."""
+"""REST API endpoints for Books, Users, Loans, Reservations, and Analytics."""
 
 from datetime import datetime, timezone
 import os
@@ -109,6 +109,27 @@ def get_user(user_id):
     return jsonify(user), 200
 
 
+@api_bp.route("/users/<user_id>", methods=["PUT", "PATCH"])
+def update_user(user_id):
+    """Update patron profile or borrowing role."""
+    if not LibraryService.get_user(user_id):
+        return jsonify({"error": f"User '{user_id}' not found."}), 404
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        user = LibraryService.update_user(
+            user_id=user_id,
+            name=data.get("name"),
+            email=data.get("email"),
+            role=data.get("role"),
+            department=data.get("department"),
+        )
+        return jsonify({"message": "User updated successfully", "user": user}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @api_bp.route("/users/<user_id>", methods=["DELETE"])
 def delete_user(user_id):
     """Delete a patron record when no active loans exist."""
@@ -214,6 +235,16 @@ def list_loans():
     return jsonify({"count": len(loans), "loans": loans}), 200
 
 
+@api_bp.route("/loans/<loan_id>/renew", methods=["POST"])
+def renew_loan(loan_id):
+    """Extend an active loan's due date by 7 days."""
+    try:
+        loan = LibraryService.renew_loan(loan_id)
+        return jsonify({"message": "Loan renewed for 7 days", "loan": loan}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @api_bp.route("/borrow", methods=["POST"])
 def borrow_book():
     """Check out a book for a registered user."""
@@ -245,3 +276,40 @@ def return_book():
         return jsonify({"message": "Book returned successfully", "loan": loan}), 200
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/reservations", methods=["GET"])
+def list_reservations():
+    """List book holds/reservations."""
+    status = request.args.get("status", "")
+    reservations = LibraryService.list_reservations(status=status)
+    return jsonify({"count": len(reservations), "reservations": reservations}), 200
+
+
+@api_bp.route("/reservations", methods=["POST"])
+def create_reservation():
+    """Reserve a book for a registered member."""
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        reservation = LibraryService.add_reservation(
+            user_id=data.get("user_id"),
+            book_id=data.get("book_id"),
+        )
+        return jsonify({
+            "message": "Book hold placed successfully",
+            "reservation": reservation,
+        }), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/reservations/<reservation_id>", methods=["DELETE"])
+def cancel_reservation(reservation_id):
+    """Cancel an active or waiting reservation."""
+    try:
+        LibraryService.cancel_reservation(reservation_id)
+        return jsonify({"message": f"Reservation '{reservation_id}' cancelled"}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404

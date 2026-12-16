@@ -14,7 +14,7 @@
         <div class="form-grid">
           <div class="form-group">
             <label class="form-label" for="book-id-input">Book ID</label>
-            <input id="book-id-input" class="form-control mono" placeholder="e.g. B007" required />
+            <input id="book-id-input" class="form-control mono" placeholder="e.g. B011" required />
           </div>
           <div class="form-group">
             <label class="form-label" for="book-copies-input">Total Copies</label>
@@ -22,31 +22,32 @@
           </div>
           <div class="form-group full">
             <label class="form-label" for="book-title-input">Book Title</label>
-            <input id="book-title-input" class="form-control" placeholder="e.g. Building Microservices" required />
+            <input id="book-title-input" class="form-control" placeholder="e.g. The Pragmatic Programmer" required />
           </div>
           <div class="form-group full">
             <label class="form-label" for="book-author-input">Author(s)</label>
-            <input id="book-author-input" class="form-control" placeholder="e.g. Sam Newman" required />
+            <input id="book-author-input" class="form-control" placeholder="e.g. David Thomas & Andrew Hunt" required />
           </div>
           <div class="form-group">
             <label class="form-label" for="book-isbn-input">ISBN-13 / ISBN</label>
-            <input id="book-isbn-input" class="form-control mono" placeholder="978-1492034025" required />
+            <input id="book-isbn-input" class="form-control mono" placeholder="978-0135957059" required />
           </div>
           <div class="form-group">
             <label class="form-label" for="book-shelf-input">Shelf Location</label>
             <input id="book-shelf-input" class="form-control mono" placeholder="CS-210" value="Main Stack" />
           </div>
           <div class="form-group full">
-            <label class="form-label" for="book-category-input">Category</label>
-            <input id="book-category-input" class="form-control" list="book-category-suggestions" placeholder="DevOps & Cloud" value="Software Engineering" />
+            <label class="form-label" for="book-category-input">Subject Category</label>
+            <input id="book-category-input" class="form-control" list="book-category-suggestions" placeholder="Computer Science" value="Computer Science" />
             <datalist id="book-category-suggestions">
-              <option value="DevOps & Cloud"></option>
-              <option value="CI/CD & Release"></option>
-              <option value="Distributed Systems"></option>
-              <option value="Orchestration"></option>
-              <option value="Operations"></option>
-              <option value="Software Design"></option>
-              <option value="Security & Networking"></option>
+              <option value="Computer Science"></option>
+              <option value="Software Engineering"></option>
+              <option value="Data & Systems"></option>
+              <option value="Mathematics"></option>
+              <option value="Physics & Science"></option>
+              <option value="Economics & Psychology"></option>
+              <option value="Literature"></option>
+              <option value="History"></option>
             </datalist>
           </div>
         </div>
@@ -59,11 +60,11 @@
   </div>
 </div>
 
-<!-- Register Patron Modal -->
+<!-- Register / Edit Member Modal -->
 <div class="modal-backdrop" id="modal-user" aria-hidden="true">
   <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-user-title">
     <div class="modal-header">
-      <h3 class="modal-title" id="modal-user-title">Register Library Patron</h3>
+      <h3 class="modal-title" id="modal-user-title">Register Library Member</h3>
       <button type="button" class="icon-btn" data-close-modal="modal-user" aria-label="Close">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
@@ -71,13 +72,14 @@
     <form id="form-user">
       <div class="modal-body">
         <div id="form-user-error" class="form-error"></div>
+        <input type="hidden" id="user-mode" value="create" />
         <div class="form-grid">
           <div class="form-group">
-            <label class="form-label" for="user-id-input">Patron ID</label>
-            <input id="user-id-input" class="form-control mono" placeholder="e.g. U105" required />
+            <label class="form-label" for="user-id-input">Member ID</label>
+            <input id="user-id-input" class="form-control mono" placeholder="e.g. U106" required />
           </div>
           <div class="form-group">
-            <label class="form-label" for="user-role-input">Role & Quota</label>
+            <label class="form-label" for="user-role-input">Role &amp; Quota</label>
             <select id="user-role-input" class="form-control">
               <option value="Student">Student (Max 3 books, 14 days)</option>
               <option value="Faculty">Faculty (Max 5 books, 30 days)</option>
@@ -99,7 +101,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close-modal="modal-user">Cancel</button>
-        <button type="submit" class="btn btn-primary">Register Patron</button>
+        <button type="submit" class="btn btn-primary" id="form-user-submit">Register Member</button>
       </div>
     </form>
   </div>
@@ -109,7 +111,7 @@
 <div class="modal-backdrop" id="modal-quick-borrow" aria-hidden="true">
   <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-borrow-title">
     <div class="modal-header">
-      <h3 class="modal-title" id="modal-borrow-title">Check Out Book</h3>
+      <h3 class="modal-title" id="modal-borrow-title">Issue Book Copy</h3>
       <button type="button" class="icon-btn" data-close-modal="modal-quick-borrow" aria-label="Close">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
       </button>
@@ -123,13 +125,44 @@
           <div class="cell-sub" id="quick-borrow-book-meta"></div>
         </div>
         <div class="form-group">
-          <label class="form-label" for="quick-borrow-user-select">Assign to Patron</label>
+          <label class="form-label" for="quick-borrow-user-select">Assign to Member</label>
           <select id="quick-borrow-user-select" class="form-control" required></select>
         </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close-modal="modal-quick-borrow">Cancel</button>
-        <button type="submit" class="btn btn-primary">Check Out Copy</button>
+        <button type="submit" class="btn btn-primary">Confirm Issue</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Place Book Hold / Reservation Modal -->
+<div class="modal-backdrop" id="modal-hold" aria-hidden="true">
+  <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-hold-title">
+    <div class="modal-header">
+      <h3 class="modal-title" id="modal-hold-title">Place Book Hold</h3>
+      <button type="button" class="icon-btn" data-close-modal="modal-hold" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <form id="form-hold">
+      <div class="modal-body">
+        <div id="form-hold-error" class="form-error"></div>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label class="form-label" for="hold-user-select">Member</label>
+            <select id="hold-user-select" class="form-control" required></select>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="hold-book-select">Book Title</label>
+            <select id="hold-book-select" class="form-control" required></select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="modal-hold">Cancel</button>
+        <button type="submit" class="btn btn-primary">Reserve Book</button>
       </div>
     </form>
   </div>

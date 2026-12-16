@@ -45,7 +45,7 @@ def test_add_book_validation_errors():
 
 
 def test_search_books_by_query_and_filters():
-    results = LibraryService.search_books("Kubernetes")
+    results = LibraryService.search_books("Algorithms")
     assert len(results) == 1
     assert results[0]["book_id"] == "B004"
 
@@ -53,7 +53,7 @@ def test_search_books_by_query_and_filters():
     assert len(isbn_results) == 1
     assert isbn_results[0]["book_id"] == "B002"
 
-    cat_results = LibraryService.search_books(category="Operations")
+    cat_results = LibraryService.search_books(category="Mathematics")
     assert len(cat_results) == 1
     assert cat_results[0]["book_id"] == "B005"
 

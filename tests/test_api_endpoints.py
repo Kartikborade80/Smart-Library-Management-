@@ -195,3 +195,37 @@ def test_optional_json_persistence(tmp_path, monkeypatch):
     assert "B999" in db.books
     monkeypatch.delenv("LIBRARY_DATA_FILE", raising=False)
     db.reset()
+
+
+def test_favicon_renewals_user_update_and_reservations(client):
+    fav = client.get("/favicon.ico")
+    assert fav.status_code == 200
+    assert "image/svg+xml" in fav.content_type
+
+    upd = client.put(
+        "/api/users/U101",
+        json={"name": "Alice J.", "department": "AI Systems"},
+    )
+    assert upd.status_code == 200
+    assert upd.get_json()["user"]["department"] == "AI Systems"
+
+    loan_res = client.post("/api/borrow", json={"user_id": "U101", "book_id": "B001"})
+    loan_id = loan_res.get_json()["loan"]["loan_id"]
+
+    renew_res = client.post(f"/api/loans/{loan_id}/renew")
+    assert renew_res.status_code == 200
+    assert renew_res.get_json()["loan"]["renewals"] == 1
+
+    hold_res = client.post(
+        "/api/reservations",
+        json={"user_id": "U102", "book_id": "B001"},
+    )
+    assert hold_res.status_code == 201
+    res_id = hold_res.get_json()["reservation"]["reservation_id"]
+
+    list_res = client.get("/api/reservations")
+    assert list_res.status_code == 200
+    assert list_res.get_json()["count"] == 1
+
+    del_res = client.delete(f"/api/reservations/{res_id}")
+    assert del_res.status_code == 200

@@ -99,3 +99,30 @@ def test_concurrent_borrow_thread_safety():
 
     assert sum(outcomes) == 2
     assert db.books["B_RACE"]["available_copies"] == 0
+
+
+def test_loan_renewal_and_reservation_lifecycle():
+    LibraryService.add_book("B_HOLD", "Holdable Book", "Author", "978-9999999999", 1)
+    loan = LibraryService.borrow_book("U101", "B_HOLD")
+
+    # Renew up to 2 times, block 3rd
+    r1 = LibraryService.renew_loan(loan["loan_id"])
+    assert r1["renewals"] == 1
+    r2 = LibraryService.renew_loan(loan["loan_id"])
+    assert r2["renewals"] == 2
+    with pytest.raises(ValueError, match="Maximum renewal limit"):
+        LibraryService.renew_loan(loan["loan_id"])
+
+    # Place reservation while out of stock
+    hold = LibraryService.add_reservation("U102", "B_HOLD")
+    assert hold["status"] == "WAITING"
+
+    # Returning the book automatically transitions hold to READY
+    LibraryService.return_book("U101", "B_HOLD")
+    holds = LibraryService.list_reservations(status="READY")
+    assert len(holds) == 1
+    assert holds[0]["reservation_id"] == hold["reservation_id"]
+
+    # Checking out fulfills the reservation
+    LibraryService.borrow_book("U102", "B_HOLD")
+    assert LibraryService.list_reservations(status="FULFILLED")[0]["user_id"] == "U102"
