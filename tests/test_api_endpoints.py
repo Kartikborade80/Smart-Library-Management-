@@ -29,11 +29,11 @@ def test_api_list_books(client):
     response = client.get("/api/books")
     assert response.status_code == 200
     json_data = response.get_json()
-    assert json_data["count"] >= 2
+    assert json_data["count"] == 5
 
 
 def test_api_borrow_endpoint(client):
-    payload = {"user_id": "U101", "book_id": "B001"}
+    payload = {"user_id": "M001", "book_id": "B001"}
     response = client.post("/api/borrow", json=payload)
     assert response.status_code == 200
     assert response.get_json()["message"] == "Book checked out successfully"
@@ -44,34 +44,38 @@ def test_web_dashboard_route_renders(client):
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert "Enterprise Smart Library Management Platform" in html
-    assert "Circulation Desk" in html
+    assert "Aarav Kulkarni" in html
+    assert "Clean Code" in html
+    assert "R001" in html
 
 
-def test_api_users_crud_and_constraints(client):
+def test_api_users_crud_and_aliases(client):
     create_res = client.post(
         "/api/users",
         json={
-            "user_id": "U300",
-            "name": "Barbara Liskov",
-            "email": "liskov@mit.edu",
-            "role": "Faculty",
-            "department": "Programming Systems",
+            "member_id": "M020",
+            "full_name": "Barbara Liskov",
+            "email": "liskov@example.com",
+            "membership_type": "Faculty",
+            "status": "Active",
+            "join_date": "2026-01-10",
         },
     )
     assert create_res.status_code == 201
+    assert create_res.get_json()["user"]["max_quota"] == 5
 
-    get_res = client.get("/api/users/U300")
+    get_res = client.get("/api/users/M020")
     assert get_res.status_code == 200
-    assert get_res.get_json()["max_quota"] == 5
+    assert get_res.get_json()["join_date"] == "2026-01-10"
 
     list_res = client.get("/api/users?role=Faculty")
     assert list_res.status_code == 200
-    assert any(u["user_id"] == "U300" for u in list_res.get_json()["users"])
+    assert any(u["user_id"] == "M020" for u in list_res.get_json()["users"])
 
-    del_res = client.delete("/api/users/U300")
+    del_res = client.delete("/api/users/M020")
     assert del_res.status_code == 200
 
-    missing_res = client.get("/api/users/U300")
+    missing_res = client.get("/api/users/M020")
     assert missing_res.status_code == 404
 
 
@@ -93,14 +97,14 @@ def test_api_books_crud_and_return_flow(client):
     assert upd_res.status_code == 200
     assert upd_res.get_json()["book"]["available_copies"] == 4
 
-    borrow_res = client.post("/api/borrow", json={"user_id": "U101", "book_id": "B500"})
+    borrow_res = client.post("/api/borrow", json={"member_id": "M001", "book_id": "B500"})
     assert borrow_res.status_code == 200
 
     loans_res = client.get("/api/loans?status=ACTIVE")
     assert loans_res.status_code == 200
     assert loans_res.get_json()["count"] == 1
 
-    ret_res = client.post("/api/return", json={"user_id": "U101", "book_id": "B500"})
+    ret_res = client.post("/api/return", json={"member_id": "M001", "book_id": "B500"})
     assert ret_res.status_code == 200
     assert ret_res.get_json()["loan"]["status"] == "RETURNED"
 
@@ -132,6 +136,10 @@ def test_api_invalid_payloads_return_json_400(client):
         },
     )
     assert bad_copies.status_code == 400
+
+    # Suspended M004 should be rejected with 400
+    susp_borrow = client.post("/api/borrow", json={"member_id": "M004", "book_id": "B001"})
+    assert susp_borrow.status_code == 400
 
     missing_route = client.get("/api/nonexistent")
     assert missing_route.status_code == 404
@@ -203,13 +211,13 @@ def test_favicon_renewals_user_update_and_reservations(client):
     assert "image/svg+xml" in fav.content_type
 
     upd = client.put(
-        "/api/users/U101",
-        json={"name": "Alice J.", "department": "AI Systems"},
+        "/api/users/M001",
+        json={"name": "Aarav K.", "department": "AI Systems"},
     )
     assert upd.status_code == 200
     assert upd.get_json()["user"]["department"] == "AI Systems"
 
-    loan_res = client.post("/api/borrow", json={"user_id": "U101", "book_id": "B001"})
+    loan_res = client.post("/api/borrow", json={"user_id": "M001", "book_id": "B001"})
     loan_id = loan_res.get_json()["loan"]["loan_id"]
 
     renew_res = client.post(f"/api/loans/{loan_id}/renew")
@@ -218,14 +226,16 @@ def test_favicon_renewals_user_update_and_reservations(client):
 
     hold_res = client.post(
         "/api/reservations",
-        json={"user_id": "U102", "book_id": "B001"},
+        json={"member_id": "M002", "book_id": "B005"},
     )
     assert hold_res.status_code == 201
     res_id = hold_res.get_json()["reservation"]["reservation_id"]
+    assert res_id == "R002"
+    assert hold_res.get_json()["reservation"]["status"] == "Pending"
 
     list_res = client.get("/api/reservations")
     assert list_res.status_code == 200
-    assert list_res.get_json()["count"] == 1
+    assert list_res.get_json()["count"] == 2
 
     del_res = client.delete(f"/api/reservations/{res_id}")
     assert del_res.status_code == 200

@@ -57,6 +57,15 @@ class LibraryService:
         record["fine_amount"] = round(overdue_days * DAILY_OVERDUE_FINE_USD, 2)
         return record
 
+    @classmethod
+    def _promote_next_reservation(cls, book_id: str, now: datetime) -> None:
+        """Promote the oldest Pending/Waiting hold for a book to Ready."""
+        for res in db.reservations:
+            if res["book_id"] == book_id and res["status"].upper() in ("PENDING", "WAITING"):
+                res["status"] = "Ready"
+                res["ready_at"] = now.strftime("%Y-%m-%d")
+                break
+
     @staticmethod
     def add_user(
         user_id: str,
@@ -64,13 +73,17 @@ class LibraryService:
         email: str,
         role: str = "Student",
         department: str = "General",
+        status: str = "Active",
+        join_date: str = "",
     ) -> Dict[str, Any]:
-        """Validate and register a new library patron."""
+        """Validate and register a new library member."""
         user = User(
             user_id=user_id,
             name=name,
             email=email,
             role=role,
+            status=status,
+            join_date=join_date,
             department=department,
         )
         with db.lock:
@@ -97,8 +110,10 @@ class LibraryService:
         email: Optional[str] = None,
         role: Optional[str] = None,
         department: Optional[str] = None,
+        status: Optional[str] = None,
+        join_date: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Update patron details while respecting active borrowing quota constraints."""
+        """Update member details while respecting active borrowing quota constraints."""
         cleaned_id = user_id.strip() if isinstance(user_id, str) else ""
         with db.lock:
             existing = db.users.get(cleaned_id)
@@ -111,6 +126,8 @@ class LibraryService:
                 email=existing["email"] if email is None else email,
                 role=existing["role"] if role is None else role,
                 active_loans=existing["active_loans"],
+                status=existing.get("status", "Active") if status is None else status,
+                join_date=existing.get("join_date", "") if join_date is None else join_date,
                 department=(
                     existing.get("department", "General")
                     if department is None
@@ -119,7 +136,7 @@ class LibraryService:
             )
             if updated.active_loans > updated.max_quota:
                 raise ValueError(
-                    f"Cannot change role to {updated.role}: patron has "
+                    f"Cannot change role to {updated.role}: member has "
                     f"{updated.active_loans} active loans exceeding limit {updated.max_quota}."
                 )
             record = updated.to_dict()
@@ -128,31 +145,41 @@ class LibraryService:
             return dict(record)
 
     @staticmethod
-    def list_users(query: str = "", role: str = "") -> List[Dict[str, Any]]:
-        """List registered users with optional search query and role filter."""
+    def list_users(
+        query: str = "",
+        role: str = "",
+        status: str = "",
+    ) -> List[Dict[str, Any]]:
+        """List registered members with optional search, role, and status filters."""
         q = (query or "").lower().strip()
         role_filter = (role or "").strip().lower()
+        status_filter = (status or "").strip().lower()
         with db.lock:
             results = []
             for user in db.users.values():
                 if role_filter and user["role"].lower() != role_filter:
+                    continue
+                if status_filter and user.get("status", "Active").lower() != status_filter:
                     continue
                 if q and not (
                     q in user["user_id"].lower()
                     or q in user["name"].lower()
                     or q in user["email"].lower()
                     or q in user.get("department", "").lower()
+                    or q in user.get("status", "").lower()
                 ):
                     continue
                 record = dict(user)
                 record.setdefault("max_quota", ROLE_QUOTAS.get(record["role"], 3))
+                record.setdefault("status", "Active")
+                record.setdefault("join_date", "")
                 record.setdefault("department", "General")
                 results.append(record)
             return results
 
     @staticmethod
     def delete_user(user_id: str) -> bool:
-        """Delete a patron if they have no active book loans."""
+        """Delete a member if they have no active book loans."""
         cleaned_id = user_id.strip() if isinstance(user_id, str) else ""
         with db.lock:
             user = db.users.get(cleaned_id)
@@ -178,6 +205,7 @@ class LibraryService:
         total_copies: int = 1,
         category: str = "General",
         shelf_location: str = "Main Stack",
+        available_copies: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Validate and add a new book title to the catalog."""
         book = Book(
@@ -186,6 +214,7 @@ class LibraryService:
             author=author,
             isbn=isbn,
             total_copies=total_copies,
+            available_copies=available_copies,
             category=category,
             shelf_location=shelf_location,
         )
@@ -206,8 +235,9 @@ class LibraryService:
             book = db.books.get(book_id.strip())
             return dict(book) if book else None
 
-    @staticmethod
+    @classmethod
     def update_book(
+        cls,
         book_id: str,
         title: Optional[str] = None,
         author: Optional[str] = None,
@@ -253,6 +283,8 @@ class LibraryService:
             )
             record = updated.to_dict()
             db.books[cleaned_id] = record
+            if existing["available_copies"] == 0 and new_available > 0:
+                cls._promote_next_reservation(cleaned_id, cls._utc_now())
             db.persist()
             return dict(record)
 
@@ -310,18 +342,22 @@ class LibraryService:
 
     @classmethod
     def borrow_book(cls, user_id: str, book_id: str) -> Dict[str, Any]:
-        """Check out a copy of a book to a registered patron under quota rules."""
+        """Check out a copy of a book to an Active member under quota rules."""
         uid = user_id.strip() if isinstance(user_id, str) else ""
         bid = book_id.strip() if isinstance(book_id, str) else ""
         with db.lock:
             user = db.users.get(uid)
             if not user:
                 raise ValueError(f"User '{uid}' not registered.")
+            if user.get("status", "Active").lower() == "suspended":
+                raise ValueError(
+                    f"Member '{uid}' is currently suspended and cannot borrow books."
+                )
             book = db.books.get(bid)
             if not book:
                 raise ValueError(f"Book '{bid}' not found in catalog.")
 
-            # Enforce quota: Students max 3 books, Faculty max 5 books
+            # Enforce quota: Student/Standard max 3 books, Faculty max 5 books
             max_quota = ROLE_QUOTAS.get(user["role"], 3)
             if user["active_loans"] >= max_quota:
                 raise ValueError(f"User loan quota exceeded (Max: {max_quota}).")
@@ -347,15 +383,15 @@ class LibraryService:
             }
             db.loans.append(loan_record)
 
-            # Fulfill any pending reservation held by this user for this title
+            # Fulfill any pending/ready reservation held by this user for this title
             for res in db.reservations:
                 if (
                     res["user_id"] == uid
                     and res["book_id"] == bid
-                    and res["status"] in ("WAITING", "READY")
+                    and res["status"].upper() in ("PENDING", "WAITING", "READY")
                 ):
-                    res["status"] = "FULFILLED"
-                    res["fulfilled_at"] = now.isoformat()
+                    res["status"] = "Fulfilled"
+                    res["fulfilled_at"] = now.strftime("%Y-%m-%d")
                     break
 
             db.persist()
@@ -437,13 +473,7 @@ class LibraryService:
             if user["active_loans"] > 0:
                 user["active_loans"] -= 1
 
-            # Mark the oldest waiting reservation for this book as READY
-            for res in db.reservations:
-                if res["book_id"] == bid and res["status"] == "WAITING":
-                    res["status"] = "READY"
-                    res["ready_at"] = now.isoformat()
-                    break
-
+            cls._promote_next_reservation(bid, now)
             db.persist()
             return enriched
 
@@ -485,6 +515,10 @@ class LibraryService:
             user = db.users.get(uid)
             if not user:
                 raise ValueError(f"User '{uid}' not registered.")
+            if user.get("status", "Active").lower() == "suspended":
+                raise ValueError(
+                    f"Member '{uid}' is suspended and cannot place reservations."
+                )
             book = db.books.get(bid)
             if not book:
                 raise ValueError(f"Book '{bid}' not found in catalog.")
@@ -492,7 +526,7 @@ class LibraryService:
             already = any(
                 r["user_id"] == uid
                 and r["book_id"] == bid
-                and r["status"] in ("WAITING", "READY")
+                and r["status"].upper() in ("PENDING", "WAITING", "READY")
                 for r in db.reservations
             )
             if already:
@@ -502,14 +536,14 @@ class LibraryService:
                 )
 
             now = cls._utc_now()
-            initial_status = "READY" if book["available_copies"] > 0 else "WAITING"
+            initial_status = "Ready" if book["available_copies"] > 0 else "Pending"
             record = {
                 "reservation_id": db.next_reservation_id(),
                 "user_id": uid,
                 "book_id": bid,
                 "user_name": user["name"],
                 "book_title": book["title"],
-                "reserved_at": now.isoformat(),
+                "reserved_at": now.strftime("%Y-%m-%d"),
                 "status": initial_status,
             }
             db.reservations.append(record)
@@ -523,7 +557,7 @@ class LibraryService:
         with db.lock:
             items = []
             for res in reversed(db.reservations):
-                if status_filter and res["status"] != status_filter:
+                if status_filter and res["status"].upper() != status_filter:
                     continue
                 record = dict(res)
                 book = db.books.get(record["book_id"])
@@ -566,6 +600,10 @@ class LibraryService:
             total_users = len(db.users)
             student_count = sum(1 for u in db.users.values() if u["role"] == "Student")
             faculty_count = sum(1 for u in db.users.values() if u["role"] == "Faculty")
+            standard_count = sum(1 for u in db.users.values() if u["role"] == "Standard")
+            suspended_count = sum(
+                1 for u in db.users.values() if u.get("status", "Active") == "Suspended"
+            )
 
             active_loans = 0
             returned_loans = 0
@@ -598,7 +636,9 @@ class LibraryService:
                     })
 
             active_reservations = sum(
-                1 for r in db.reservations if r["status"] in ("WAITING", "READY")
+                1
+                for r in db.reservations
+                if r["status"].upper() in ("PENDING", "WAITING", "READY")
             )
 
             categories: Dict[str, Dict[str, int]] = {}
@@ -625,6 +665,8 @@ class LibraryService:
                 "total_users": total_users,
                 "student_count": student_count,
                 "faculty_count": faculty_count,
+                "standard_count": standard_count,
+                "suspended_count": suspended_count,
                 "active_loans": active_loans,
                 "returned_loans": returned_loans,
                 "overdue_loans": overdue_loans,

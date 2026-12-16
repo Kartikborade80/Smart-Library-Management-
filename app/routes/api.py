@@ -74,26 +74,36 @@ def get_stats():
 
 @api_bp.route("/users", methods=["GET"])
 def list_users():
-    """List registered patrons with optional search and role filters."""
+    """List registered members with optional search, role, and status filters."""
     q = request.args.get("q", "")
     role = request.args.get("role", "")
-    users = LibraryService.list_users(query=q, role=role)
+    status = request.args.get("status", "")
+    users = LibraryService.list_users(query=q, role=role, status=status)
     return jsonify({"count": len(users), "users": users}), 200
 
 
 @api_bp.route("/users", methods=["POST"])
 def register_user():
-    """Register a new Student or Faculty patron."""
+    """Register a new Student, Faculty, or Standard member."""
     data, err = _get_json_dict()
     if err:
         return err
     try:
+        user_id = data.get("user_id") if "user_id" in data else data.get("member_id")
+        name = data.get("name") if "name" in data else data.get("full_name")
+        role = (
+            data.get("role")
+            if "role" in data
+            else data.get("membership_type", "Student")
+        )
         user = LibraryService.add_user(
-            user_id=data.get("user_id"),
-            name=data.get("name"),
+            user_id=user_id,
+            name=name,
             email=data.get("email"),
-            role=data.get("role", "Student"),
+            role=role,
             department=data.get("department", "General"),
+            status=data.get("status", "Active"),
+            join_date=data.get("join_date", ""),
         )
         return jsonify({"message": "User registered successfully", "user": user}), 201
     except ValueError as exc:
@@ -102,7 +112,7 @@ def register_user():
 
 @api_bp.route("/users/<user_id>", methods=["GET"])
 def get_user(user_id):
-    """Retrieve patron details by user ID."""
+    """Retrieve member details by user ID."""
     user = LibraryService.get_user(user_id)
     if not user:
         return jsonify({"error": "User not found"}), 404
@@ -111,19 +121,23 @@ def get_user(user_id):
 
 @api_bp.route("/users/<user_id>", methods=["PUT", "PATCH"])
 def update_user(user_id):
-    """Update patron profile or borrowing role."""
+    """Update member profile, membership type, or status."""
     if not LibraryService.get_user(user_id):
         return jsonify({"error": f"User '{user_id}' not found."}), 404
     data, err = _get_json_dict()
     if err:
         return err
     try:
+        name = data.get("name") if "name" in data else data.get("full_name")
+        role = data.get("role") if "role" in data else data.get("membership_type")
         user = LibraryService.update_user(
             user_id=user_id,
-            name=data.get("name"),
+            name=name,
             email=data.get("email"),
-            role=data.get("role"),
+            role=role,
             department=data.get("department"),
+            status=data.get("status"),
+            join_date=data.get("join_date"),
         )
         return jsonify({"message": "User updated successfully", "user": user}), 200
     except ValueError as exc:
@@ -132,7 +146,7 @@ def update_user(user_id):
 
 @api_bp.route("/users/<user_id>", methods=["DELETE"])
 def delete_user(user_id):
-    """Delete a patron record when no active loans exist."""
+    """Delete a member record when no active loans exist."""
     if not LibraryService.get_user(user_id):
         return jsonify({"error": f"User '{user_id}' not found."}), 404
     try:
@@ -164,6 +178,11 @@ def add_book():
             if "total_copies" in data
             else 1
         )
+        available_copies = (
+            _parse_int_field(data["available_copies"], field_name="available_copies")
+            if "available_copies" in data and data["available_copies"] is not None
+            else None
+        )
         book = LibraryService.add_book(
             book_id=data.get("book_id"),
             title=data.get("title"),
@@ -172,6 +191,7 @@ def add_book():
             total_copies=total_copies,
             category=data.get("category", "General"),
             shelf_location=data.get("shelf_location", "Main Stack"),
+            available_copies=available_copies,
         )
         return jsonify({"message": "Book added successfully", "book": book}), 201
     except ValueError as exc:
@@ -229,7 +249,7 @@ def delete_book(book_id):
 def list_loans():
     """List circulation loans filtered by status, user_id, or book_id."""
     status = request.args.get("status", "")
-    user_id = request.args.get("user_id", "")
+    user_id = request.args.get("user_id", "") or request.args.get("member_id", "")
     book_id = request.args.get("book_id", "")
     loans = LibraryService.list_loans(status=status, user_id=user_id, book_id=book_id)
     return jsonify({"count": len(loans), "loans": loans}), 200
@@ -247,13 +267,14 @@ def renew_loan(loan_id):
 
 @api_bp.route("/borrow", methods=["POST"])
 def borrow_book():
-    """Check out a book for a registered user."""
+    """Check out a book for a registered member."""
     data, err = _get_json_dict()
     if err:
         return err
     try:
+        user_id = data.get("user_id") if "user_id" in data else data.get("member_id")
         loan = LibraryService.borrow_book(
-            user_id=data.get("user_id"),
+            user_id=user_id,
             book_id=data.get("book_id"),
         )
         return jsonify({"message": "Book checked out successfully", "loan": loan}), 200
@@ -268,8 +289,9 @@ def return_book():
     if err:
         return err
     try:
+        user_id = data.get("user_id") if "user_id" in data else data.get("member_id")
         loan = LibraryService.return_book(
-            user_id=data.get("user_id"),
+            user_id=user_id,
             book_id=data.get("book_id"),
             loan_id=data.get("loan_id"),
         )
@@ -293,8 +315,9 @@ def create_reservation():
     if err:
         return err
     try:
+        user_id = data.get("user_id") if "user_id" in data else data.get("member_id")
         reservation = LibraryService.add_reservation(
-            user_id=data.get("user_id"),
+            user_id=user_id,
             book_id=data.get("book_id"),
         )
         return jsonify({
@@ -307,7 +330,7 @@ def create_reservation():
 
 @api_bp.route("/reservations/<reservation_id>", methods=["DELETE"])
 def cancel_reservation(reservation_id):
-    """Cancel an active or waiting reservation."""
+    """Cancel an active or pending reservation."""
     try:
         LibraryService.cancel_reservation(reservation_id)
         return jsonify({"message": f"Reservation '{reservation_id}' cancelled"}), 200

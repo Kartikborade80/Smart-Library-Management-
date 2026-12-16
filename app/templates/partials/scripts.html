@@ -14,6 +14,7 @@
       catalogAvail: "",
       patronsQuery: "",
       patronsRole: "",
+      patronsStatus: "",
       loansStatus: "",
       loansQuery: "",
     },
@@ -261,8 +262,8 @@
           <span class="badge badge-indigo tabular">${escapeHtml(s.faculty_count ?? 0)} Faculty</span>
         </div>
         <div class="kpi-foot">
-          <span>Student members</span>
-          <strong class="tabular">${escapeHtml(s.student_count ?? 0)} Students</strong>
+          <span>Active &amp; suspended</span>
+          <strong class="tabular">${escapeHtml(s.student_count ?? 0)} Stu · ${escapeHtml(s.standard_count ?? 0)} Std · ${escapeHtml(s.suspended_count ?? 0)} Susp</strong>
         </div>
       </div>
     `;
@@ -278,7 +279,8 @@
       ? state.users
           .map((u) => {
             const maxQ = u.max_quota || (u.role === "Faculty" ? 5 : 3);
-            return `<option value="${escapeHtml(u.user_id)}">${escapeHtml(u.name)} (${escapeHtml(u.user_id)} · ${escapeHtml(u.role)} ${u.active_loans}/${maxQ})</option>`;
+            const suspLabel = (u.status || "Active") === "Suspended" ? " · Suspended" : "";
+            return `<option value="${escapeHtml(u.user_id)}">${escapeHtml(u.name)} (${escapeHtml(u.user_id)} · ${escapeHtml(u.role)} ${u.active_loans}/${maxQ}${suspLabel})</option>`;
           })
           .join("")
       : `<option value="">No registered members</option>`;
@@ -315,6 +317,7 @@
     }
 
     const maxQ = user.max_quota || (user.role === "Faculty" ? 5 : 3);
+    const isSuspended = (user.status || "Active") === "Suspended";
     const atLimit = user.active_loans >= maxQ;
     const blocks = Array.from({ length: maxQ }, (_, i) => {
       const cls = i < user.active_loans ? (atLimit ? "quota-block full" : "quota-block filled") : "quota-block";
@@ -323,8 +326,12 @@
 
     preview.innerHTML = `
       <div>
-        <div style="font-size: 13px; font-weight: 600;">${escapeHtml(user.name)} <span class="badge ${user.role === "Faculty" ? "badge-indigo" : "badge-slate"}">${escapeHtml(user.role)}</span></div>
-        <div class="cell-sub">${escapeHtml(user.department || "General")} · ${escapeHtml(user.email)}</div>
+        <div style="font-size: 13px; font-weight: 600;">
+          ${escapeHtml(user.name)}
+          <span class="badge ${user.role === "Faculty" ? "badge-indigo" : "badge-slate"}">${escapeHtml(user.role)}</span>
+          <span class="badge ${isSuspended ? "badge-crimson" : "badge-emerald"}">${escapeHtml(user.status || "Active")}</span>
+        </div>
+        <div class="cell-sub">${escapeHtml(user.email)} · Joined ${escapeHtml(user.join_date || "—")}</div>
       </div>
       <div style="text-align: right;">
         <div class="quota-blocks">${blocks}</div>
@@ -333,11 +340,13 @@
     `;
 
     const days = user.role === "Faculty" ? 30 : 14;
-    dueHint.textContent = atLimit
-      ? `Quota reached (${maxQ}/${maxQ}). Return a book before issuing another.`
-      : `Due in ${days} days under ${user.role} lending policy.`;
+    dueHint.textContent = isSuspended
+      ? `Member account is Suspended and cannot borrow books.`
+      : atLimit
+        ? `Quota reached (${maxQ}/${maxQ}). Return a book before issuing another.`
+        : `Due in ${days} days under ${user.role} lending policy.`;
     const hasAvailBook = state.books.some((b) => b.book_id === document.getElementById("desk-book-select").value && b.available_copies > 0);
-    submitBtn.disabled = atLimit || !hasAvailBook;
+    submitBtn.disabled = isSuspended || atLimit || !hasAvailBook;
   }
 
   function renderDeskQuickReturn() {
@@ -550,10 +559,12 @@
   function renderPatrons() {
     const q = state.filters.patronsQuery.toLowerCase().trim();
     const role = state.filters.patronsRole;
+    const statusFilter = state.filters.patronsStatus;
     const patrons = state.users.filter((u) => {
       if (role && u.role !== role) return false;
+      if (statusFilter && (u.status || "Active") !== statusFilter) return false;
       if (q) {
-        const hay = `${u.user_id} ${u.name} ${u.email} ${u.department || ""}`.toLowerCase();
+        const hay = `${u.user_id} ${u.name} ${u.email} ${u.role} ${u.status || ""} ${u.department || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -573,6 +584,7 @@
 
     container.innerHTML = `<div class="patron-grid">` + patrons.map((u) => {
       const maxQ = u.max_quota || (u.role === "Faculty" ? 5 : 3);
+      const isSuspended = (u.status || "Active") === "Suspended";
       const atLimit = u.active_loans >= maxQ;
       const blocks = Array.from({ length: maxQ }, (_, i) => {
         const cls = i < u.active_loans ? (atLimit ? "quota-block full" : "quota-block filled") : "quota-block";
@@ -584,12 +596,13 @@
         <div class="patron-card">
           <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;">
             <div>
-              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
+              <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 4px;">
                 <span class="badge badge-slate mono">${escapeHtml(u.user_id)}</span>
                 <span class="badge ${u.role === "Faculty" ? "badge-indigo" : "badge-slate"}">${escapeHtml(u.role)}</span>
+                <span class="badge ${isSuspended ? "badge-crimson" : "badge-emerald"}">${escapeHtml(u.status || "Active")}</span>
               </div>
               <div class="cell-title" style="font-size: 15px;">${escapeHtml(u.name)}</div>
-              <div class="cell-sub">${escapeHtml(u.email)} · ${escapeHtml(u.department || "General")}</div>
+              <div class="cell-sub">${escapeHtml(u.email)} · Joined ${escapeHtml(u.join_date || "—")}</div>
             </div>
             <div style="display: flex; gap: 4px;">
               <button type="button" class="btn btn-secondary btn-sm" data-edit-user="${escapeHtml(u.user_id)}">Edit</button>
@@ -701,7 +714,7 @@
   }
 
   function renderReservations() {
-    const activeHolds = state.reservations.filter((r) => r.status !== "FULFILLED");
+    const activeHolds = state.reservations.filter((r) => String(r.status || "").toUpperCase() !== "FULFILLED");
     document.getElementById("reservations-count-badge").textContent = `${activeHolds.length} active`;
     const container = document.getElementById("reservations-table-container");
     if (!state.reservations.length) {
@@ -720,16 +733,17 @@
             <th>Hold ID</th>
             <th>Member</th>
             <th>Book</th>
-            <th>Requested</th>
+            <th>Reserved Date</th>
             <th>Status</th>
             <th style="text-align: right;">Actions</th>
           </tr>
         </thead>
         <tbody>
           ${state.reservations.map((r) => {
-            const badgeCls = r.status === "READY"
+            const stUpper = String(r.status || "").toUpperCase();
+            const badgeCls = stUpper === "READY"
               ? "badge-emerald"
-              : r.status === "FULFILLED"
+              : stUpper === "FULFILLED"
                 ? "badge-slate"
                 : "badge-amber";
             return `
@@ -743,13 +757,13 @@
                   <div class="cell-title">${escapeHtml(r.book_title)}</div>
                   <div class="cell-sub mono">${escapeHtml(r.book_id)} · ${r.available_copies} avail</div>
                 </td>
-                <td class="tabular">${formatDateTime(r.reserved_at)}</td>
+                <td class="tabular">${formatDate(r.reserved_at)}</td>
                 <td><span class="badge ${badgeCls}">${escapeHtml(r.status)}</span></td>
                 <td style="text-align: right; white-space: nowrap;">
-                  ${r.status === "READY" && r.available_copies > 0
+                  ${stUpper === "READY" && r.available_copies > 0
                     ? `<button type="button" class="btn btn-primary btn-sm" data-issue-hold-user="${escapeHtml(r.user_id)}" data-issue-hold-book="${escapeHtml(r.book_id)}">Issue Now</button> `
                     : ""}
-                  ${r.status !== "FULFILLED"
+                  ${stUpper !== "FULFILLED"
                     ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-cancel-hold="${escapeHtml(r.reservation_id)}">Cancel</button>`
                     : `<span class="cell-sub">Completed</span>`}
                 </td>
@@ -907,7 +921,8 @@
 
   document.querySelectorAll("#patrons-role-chips .filter-chip").forEach((chip) => {
     chip.addEventListener("click", () => {
-      state.filters.patronsRole = chip.dataset.role;
+      state.filters.patronsRole = chip.dataset.role || "";
+      state.filters.patronsStatus = chip.dataset.statusFilter || "";
       document.querySelectorAll("#patrons-role-chips .filter-chip").forEach((c) => c.classList.toggle("active", c === chip));
       renderPatrons();
     });
@@ -934,7 +949,7 @@
     document.getElementById("form-book").reset();
     document.getElementById("book-copies-input").value = 3;
     document.getElementById("book-shelf-input").value = "Main Stack";
-    document.getElementById("book-category-input").value = "Computer Science";
+    document.getElementById("book-category-input").value = "Software Engineering";
     openModal("modal-book");
   }
 
@@ -944,13 +959,18 @@
     document.getElementById("user-mode").value = "create";
     document.getElementById("user-id-input").disabled = false;
     document.getElementById("form-user").reset();
-    document.getElementById("user-dept-input").value = "Computer Science";
+    document.getElementById("user-status-input").value = "Active";
+    document.getElementById("user-join-date-input").value = new Date().toISOString().slice(0, 10);
+    document.getElementById("user-dept-input").value = "General";
     openModal("modal-user");
   }
 
   function openHoldModal(preselectedBookId = "") {
     document.getElementById("hold-user-select").innerHTML = state.users
-      .map((u) => `<option value="${escapeHtml(u.user_id)}">${escapeHtml(u.name)} (${escapeHtml(u.user_id)} · ${escapeHtml(u.role)})</option>`)
+      .map((u) => {
+        const isSusp = (u.status || "Active") === "Suspended";
+        return `<option value="${escapeHtml(u.user_id)}" ${isSusp ? "disabled" : ""}>${escapeHtml(u.name)} (${escapeHtml(u.user_id)} · ${escapeHtml(u.role)}${isSusp ? " · Suspended" : ""})</option>`;
+      })
       .join("");
     document.getElementById("hold-book-select").innerHTML = state.books
       .map((b) => `<option value="${escapeHtml(b.book_id)}">${escapeHtml(b.title)} (${b.available_copies}/${b.total_copies} avail)</option>`)
@@ -1004,6 +1024,8 @@
       name: document.getElementById("user-name-input").value.trim(),
       email: document.getElementById("user-email-input").value.trim(),
       role: document.getElementById("user-role-input").value,
+      status: document.getElementById("user-status-input").value,
+      join_date: document.getElementById("user-join-date-input").value,
       department: document.getElementById("user-dept-input").value.trim(),
     };
     try {
@@ -1094,7 +1116,8 @@
       document.getElementById("quick-borrow-book-meta").textContent = `${book.book_id} · ${book.author} · ${book.available_copies} of ${book.total_copies} available`;
       document.getElementById("quick-borrow-user-select").innerHTML = state.users.map((u) => {
         const maxQ = u.max_quota || (u.role === "Faculty" ? 5 : 3);
-        return `<option value="${escapeHtml(u.user_id)}" ${u.active_loans >= maxQ ? "disabled" : ""}>${escapeHtml(u.name)} (${u.active_loans}/${maxQ} · ${escapeHtml(u.role)})</option>`;
+        const isSusp = (u.status || "Active") === "Suspended";
+        return `<option value="${escapeHtml(u.user_id)}" ${isSusp || u.active_loans >= maxQ ? "disabled" : ""}>${escapeHtml(u.name)} (${u.active_loans}/${maxQ} · ${escapeHtml(u.role)}${isSusp ? " · Suspended" : ""})</option>`;
       }).join("");
       openModal("modal-quick-borrow");
       return;
@@ -1164,6 +1187,8 @@
       document.getElementById("user-name-input").value = user.name;
       document.getElementById("user-email-input").value = user.email;
       document.getElementById("user-role-input").value = user.role;
+      document.getElementById("user-status-input").value = user.status || "Active";
+      document.getElementById("user-join-date-input").value = user.join_date || "";
       document.getElementById("user-dept-input").value = user.department || "General";
       openModal("modal-user");
       return;
@@ -1236,7 +1261,7 @@
   document.getElementById("btn-export-members-csv").addEventListener("click", () => {
     downloadCsv(
       `library-members-${new Date().toISOString().slice(0, 10)}.csv`,
-      ["user_id", "name", "email", "role", "department", "active_loans", "max_quota"],
+      ["user_id", "name", "email", "role", "status", "join_date", "active_loans", "max_quota"],
       state.users
     );
     showToast("Exported members directory CSV.");

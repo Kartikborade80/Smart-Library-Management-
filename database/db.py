@@ -1,4 +1,4 @@
-"""Thread-safe in-memory database store with seed data and optional persistence."""
+"""Thread-safe in-memory database store seeded with exact library records."""
 
 import json
 import os
@@ -39,156 +39,117 @@ class Database:
             self._seed_initial_data()
 
     def _seed_initial_data(self) -> None:
-        # Seed default test users (U101 and U102 match specification defaults)
-        self.users["U101"] = {
-            "user_id": "U101",
-            "name": "Alice Johnson",
-            "email": "alice@university.edu",
+        # Members dataset
+        self.users["M001"] = {
+            "user_id": "M001",
+            "name": "Aarav Kulkarni",
+            "email": "aarav.k@example.com",
             "role": "Student",
+            "status": "Active",
+            "join_date": "2025-07-10",
             "active_loans": 0,
             "max_quota": 3,
-            "department": "Computer Science",
+            "department": "General",
         }
-        self.users["U102"] = {
-            "user_id": "U102",
-            "name": "Dr. Robert Smith",
-            "email": "robert.smith@university.edu",
+        self.users["M002"] = {
+            "user_id": "M002",
+            "name": "Priya Deshmukh",
+            "email": "priya.d@example.com",
             "role": "Faculty",
+            "status": "Active",
+            "join_date": "2024-01-15",
             "active_loans": 0,
             "max_quota": 5,
-            "department": "Software Engineering",
+            "department": "General",
         }
-        self.users["U103"] = {
-            "user_id": "U103",
-            "name": "Maya Patel",
-            "email": "maya.patel@university.edu",
-            "role": "Student",
+        self.users["M003"] = {
+            "user_id": "M003",
+            "name": "Rohan Joshi",
+            "email": "rohan.j@example.com",
+            "role": "Standard",
+            "status": "Active",
+            "join_date": "2025-11-03",
             "active_loans": 0,
             "max_quota": 3,
-            "department": "Data Science",
+            "department": "General",
         }
-        self.users["U104"] = {
-            "user_id": "U104",
-            "name": "Prof. Alan Vance",
-            "email": "alan.vance@university.edu",
-            "role": "Faculty",
-            "active_loans": 0,
-            "max_quota": 5,
-            "department": "Mathematics",
-        }
-        self.users["U105"] = {
-            "user_id": "U105",
-            "name": "Daniel Brooks",
-            "email": "daniel.brooks@university.edu",
+        self.users["M004"] = {
+            "user_id": "M004",
+            "name": "Ananya Nair",
+            "email": "ananya.n@example.com",
             "role": "Student",
+            "status": "Suspended",
+            "join_date": "2024-08-20",
             "active_loans": 0,
             "max_quota": 3,
-            "department": "Literature & Humanities",
+            "department": "General",
         }
 
-        # Seed diverse library catalog (B001 and B002 match specification defaults)
+        # Books dataset
         self.books["B001"] = {
             "book_id": "B001",
-            "title": "Cloud Native DevOps Architecture",
-            "author": "Linus Torvalds",
-            "isbn": "978-0134685991",
-            "total_copies": 5,
-            "available_copies": 5,
-            "category": "Computer Science",
-            "shelf_location": "CS-101",
+            "title": "Clean Code",
+            "author": "Robert C. Martin",
+            "isbn": "978-0132350884",
+            "category": "Software Engineering",
+            "total_copies": 4,
+            "available_copies": 2,
+            "shelf_location": "Main Stack",
         }
         self.books["B002"] = {
             "book_id": "B002",
-            "title": "Continuous Delivery Principles",
-            "author": "Jez Humble & David Farley",
-            "isbn": "978-0321601919",
-            "total_copies": 3,
-            "available_copies": 3,
-            "category": "Software Engineering",
-            "shelf_location": "SE-104",
-        }
-        self.books["B003"] = {
-            "book_id": "B003",
             "title": "Designing Data-Intensive Applications",
             "author": "Martin Kleppmann",
             "isbn": "978-1449373320",
-            "total_copies": 4,
+            "category": "Distributed Systems",
+            "total_copies": 3,
+            "available_copies": 1,
+            "shelf_location": "Main Stack",
+        }
+        self.books["B003"] = {
+            "book_id": "B003",
+            "title": "Atomic Habits",
+            "author": "James Clear",
+            "isbn": "978-0735211292",
+            "category": "Self-Improvement",
+            "total_copies": 5,
             "available_copies": 4,
-            "category": "Data & Systems",
-            "shelf_location": "DS-201",
+            "shelf_location": "Main Stack",
         }
         self.books["B004"] = {
             "book_id": "B004",
-            "title": "Introduction to Algorithms",
-            "author": "Thomas H. Cormen",
-            "isbn": "978-0262046305",
-            "total_copies": 4,
-            "available_copies": 4,
-            "category": "Computer Science",
-            "shelf_location": "CS-110",
+            "title": "The Pragmatic Programmer",
+            "author": "Andrew Hunt & David Thomas",
+            "isbn": "978-0135957059",
+            "category": "Software Engineering",
+            "total_copies": 2,
+            "available_copies": 2,
+            "shelf_location": "Main Stack",
         }
         self.books["B005"] = {
             "book_id": "B005",
-            "title": "Linear Algebra Done Right",
-            "author": "Sheldon Axler",
-            "isbn": "978-3031410253",
-            "total_copies": 3,
-            "available_copies": 3,
-            "category": "Mathematics",
-            "shelf_location": "MA-302",
-        }
-        self.books["B006"] = {
-            "book_id": "B006",
-            "title": "Clean Architecture",
-            "author": "Robert C. Martin",
-            "isbn": "978-0134494166",
-            "total_copies": 4,
-            "available_copies": 4,
-            "category": "Software Engineering",
-            "shelf_location": "SE-112",
-        }
-        self.books["B007"] = {
-            "book_id": "B007",
-            "title": "A Brief History of Time",
-            "author": "Stephen Hawking",
-            "isbn": "978-0553380163",
-            "total_copies": 3,
-            "available_copies": 3,
-            "category": "Physics & Science",
-            "shelf_location": "SC-214",
-        }
-        self.books["B008"] = {
-            "book_id": "B008",
-            "title": "Thinking, Fast and Slow",
-            "author": "Daniel Kahneman",
-            "isbn": "978-0374533557",
-            "total_copies": 2,
-            "available_copies": 2,
-            "category": "Economics & Psychology",
-            "shelf_location": "EC-118",
-        }
-        self.books["B009"] = {
-            "book_id": "B009",
-            "title": "1984",
-            "author": "George Orwell",
-            "isbn": "978-0451524935",
-            "total_copies": 5,
-            "available_copies": 5,
-            "category": "Literature",
-            "shelf_location": "LT-405",
-        }
-        self.books["B010"] = {
-            "book_id": "B010",
             "title": "Sapiens: A Brief History of Humankind",
             "author": "Yuval Noah Harari",
-            "isbn": "978-0062316110",
-            "total_copies": 3,
-            "available_copies": 3,
+            "isbn": "978-0062316097",
             "category": "History",
-            "shelf_location": "HS-220",
+            "total_copies": 3,
+            "available_copies": 0,
+            "shelf_location": "Main Stack",
         }
+
+        # Reservations dataset
+        self.reservations.append({
+            "reservation_id": "R001",
+            "user_id": "M003",
+            "book_id": "B005",
+            "user_name": "Rohan Joshi",
+            "book_title": "Sapiens: A Brief History of Humankind",
+            "reserved_at": "2026-12-12",
+            "status": "Pending",
+        })
+
         self._loan_counter = 0
-        self._reservation_counter = 0
+        self._reservation_counter = 1
 
     def next_loan_id(self) -> str:
         """Generate a unique sequential loan identifier under lock."""
@@ -200,7 +161,7 @@ class Database:
         """Generate a unique sequential reservation identifier under lock."""
         with self._lock:
             self._reservation_counter += 1
-            return f"R-{self._reservation_counter:04d}"
+            return f"R{self._reservation_counter:03d}"
 
     def persist(self) -> None:
         """Persist current store state to disk when LIBRARY_DATA_FILE is configured."""

@@ -14,20 +14,28 @@ def run_around_tests():
     db.reset()
 
 
+def test_seeded_books_match_exact_catalog():
+    books = LibraryService.search_books()
+    assert len(books) == 5
+    assert db.books["B001"]["title"] == "Clean Code"
+    assert db.books["B001"]["available_copies"] == 2
+    assert db.books["B005"]["available_copies"] == 0
+
+
 def test_add_book_success():
     book = LibraryService.add_book(
-        book_id="B100",
-        title="The Pragmatic Programmer",
-        author="David Thomas & Andrew Hunt",
-        isbn="978-0135957059",
+        book_id="B010",
+        title="Introduction to Algorithms",
+        author="Thomas H. Cormen",
+        isbn="978-0262046305",
         total_copies=4,
-        category="Software Design",
-        shelf_location="SE-204",
+        category="Computer Science",
+        shelf_location="CS-110",
     )
-    assert book["book_id"] == "B100"
+    assert book["book_id"] == "B010"
     assert book["total_copies"] == 4
     assert book["available_copies"] == 4
-    assert book["category"] == "Software Design"
+    assert book["category"] == "Computer Science"
 
 
 def test_add_book_validation_errors():
@@ -45,39 +53,43 @@ def test_add_book_validation_errors():
 
 
 def test_search_books_by_query_and_filters():
-    results = LibraryService.search_books("Algorithms")
+    results = LibraryService.search_books("Pragmatic")
     assert len(results) == 1
     assert results[0]["book_id"] == "B004"
 
-    isbn_results = LibraryService.search_books("978-0321601919")
+    isbn_results = LibraryService.search_books("978-0735211292")
     assert len(isbn_results) == 1
-    assert isbn_results[0]["book_id"] == "B002"
+    assert isbn_results[0]["book_id"] == "B003"
 
-    cat_results = LibraryService.search_books(category="Mathematics")
+    cat_results = LibraryService.search_books(category="History")
     assert len(cat_results) == 1
     assert cat_results[0]["book_id"] == "B005"
 
 
 def test_update_book_and_stock_constraints():
-    LibraryService.borrow_book("U101", "B002")  # B002 now has 2/3 available, 1 out
-    updated = LibraryService.update_book("B002", total_copies=5, shelf_location="CS-999")
+    # B002 initially has total=3, available=1 (2 copies out)
+    updated = LibraryService.update_book("B002", total_copies=5, shelf_location="DS-205")
     assert updated["total_copies"] == 5
-    assert updated["available_copies"] == 4
-    assert updated["shelf_location"] == "CS-999"
+    assert updated["available_copies"] == 3
+    assert updated["shelf_location"] == "DS-205"
 
     with pytest.raises(ValueError, match="at least 1"):
         LibraryService.update_book("B002", total_copies=0)
 
-    LibraryService.borrow_book("U102", "B002")  # 2 out
     with pytest.raises(ValueError, match="currently loaned"):
         LibraryService.update_book("B002", total_copies=1)
 
 
 def test_delete_book_lifecycle():
-    LibraryService.borrow_book("U101", "B001")
+    # B001 has 2 checked-out copies initially, so cannot be deleted
     with pytest.raises(ValueError, match="checked out"):
         LibraryService.delete_book("B001")
 
-    LibraryService.return_book("U101", "B001")
-    assert LibraryService.delete_book("B001") is True
-    assert LibraryService.get_book("B001") is None
+    # B004 has all 2 of 2 copies available, so it can be deleted cleanly
+    LibraryService.borrow_book("M001", "B004")
+    with pytest.raises(ValueError, match="checked out"):
+        LibraryService.delete_book("B004")
+
+    LibraryService.return_book("M001", "B004")
+    assert LibraryService.delete_book("B004") is True
+    assert LibraryService.get_book("B004") is None

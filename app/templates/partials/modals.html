@@ -14,7 +14,7 @@
         <div class="form-grid">
           <div class="form-group">
             <label class="form-label" for="book-id-input">Book ID</label>
-            <input id="book-id-input" class="form-control mono" placeholder="e.g. B011" required />
+            <input id="book-id-input" class="form-control mono" placeholder="e.g. B006" required />
           </div>
           <div class="form-group">
             <label class="form-label" for="book-copies-input">Total Copies</label>
@@ -38,16 +38,15 @@
           </div>
           <div class="form-group full">
             <label class="form-label" for="book-category-input">Subject Category</label>
-            <input id="book-category-input" class="form-control" list="book-category-suggestions" placeholder="Computer Science" value="Computer Science" />
+            <input id="book-category-input" class="form-control" list="book-category-suggestions" placeholder="Software Engineering" value="Software Engineering" />
             <datalist id="book-category-suggestions">
-              <option value="Computer Science"></option>
               <option value="Software Engineering"></option>
-              <option value="Data & Systems"></option>
-              <option value="Mathematics"></option>
-              <option value="Physics & Science"></option>
-              <option value="Economics & Psychology"></option>
-              <option value="Literature"></option>
+              <option value="Distributed Systems"></option>
+              <option value="Self-Improvement"></option>
               <option value="History"></option>
+              <option value="Computer Science"></option>
+              <option value="Mathematics"></option>
+              <option value="Literature"></option>
             </datalist>
           </div>
         </div>
@@ -76,13 +75,14 @@
         <div class="form-grid">
           <div class="form-group">
             <label class="form-label" for="user-id-input">Member ID</label>
-            <input id="user-id-input" class="form-control mono" placeholder="e.g. U106" required />
+            <input id="user-id-input" class="form-control mono" placeholder="e.g. M005" required />
           </div>
           <div class="form-group">
-            <label class="form-label" for="user-role-input">Role &amp; Quota</label>
+            <label class="form-label" for="user-role-input">Membership Type</label>
             <select id="user-role-input" class="form-control">
               <option value="Student">Student (Max 3 books, 14 days)</option>
               <option value="Faculty">Faculty (Max 5 books, 30 days)</option>
+              <option value="Standard">Standard (Max 3 books, 14 days)</option>
             </select>
           </div>
           <div class="form-group full">
@@ -90,12 +90,23 @@
             <input id="user-name-input" class="form-control" placeholder="e.g. Dr. Grace Hopper" required />
           </div>
           <div class="form-group full">
-            <label class="form-label" for="user-email-input">Academic Email</label>
-            <input id="user-email-input" class="form-control" type="email" placeholder="grace.hopper@university.edu" required />
+            <label class="form-label" for="user-email-input">Email Address</label>
+            <input id="user-email-input" class="form-control" type="email" placeholder="grace.hopper@example.com" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="user-status-input">Status</label>
+            <select id="user-status-input" class="form-control">
+              <option value="Active">Active</option>
+              <option value="Suspended">Suspended</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="user-join-date-input">Join Date</label>
+            <input id="user-join-date-input" class="form-control mono" type="date" />
           </div>
           <div class="form-group full">
-            <label class="form-label" for="user-dept-input">Department</label>
-            <input id="user-dept-input" class="form-control" placeholder="e.g. Computer Science" value="Computer Science" />
+            <label class="form-label" for="user-dept-input">Department (Optional)</label>
+            <input id="user-dept-input" class="form-control" placeholder="e.g. Software Engineering" value="General" />
           </div>
         </div>
       </div>
