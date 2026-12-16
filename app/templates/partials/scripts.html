@@ -1,0 +1,1116 @@
+<script>
+(function () {
+  "use strict";
+
+  const initialPayload = JSON.parse(document.getElementById("initial-state").textContent || "{}");
+
+  const state = {
+    activeView: "overview",
+    deskTab: "checkout",
+    catalogMode: "table",
+    filters: {
+      catalogQuery: "",
+      catalogCategory: "",
+      catalogAvail: "",
+      patronsQuery: "",
+      patronsRole: "",
+      loansStatus: "",
+      loansQuery: "",
+    },
+    stats: initialPayload.stats || {},
+    books: initialPayload.books || [],
+    users: initialPayload.users || [],
+    loans: initialPayload.loans || [],
+    health: null,
+    apiLogs: [],
+    pendingConfirm: null,
+  };
+
+  const VIEW_META = {
+    overview: { title: "Overview & Circulation Desk", sub: "Real-time catalog inventory, loan quotas, and branch circulation" },
+    catalog: { title: "Book Catalog", sub: "Manage titles, ISBN metadata, shelf placements, and copy stock" },
+    patrons: { title: "Patrons & Quotas", sub: "Student (max 3) and Faculty (max 5) borrowing entitlements" },
+    loans: { title: "Circulation Ledger", sub: "Complete audit history of active, overdue, and returned loans" },
+    system: { title: "System & API Console", sub: "Service health telemetry, REST explorer, and live request audit" },
+  };
+
+  function escapeHtml(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatDate(iso) {
+    if (!iso) return "—";
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return escapeHtml(iso);
+    return dt.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function formatDateTime(iso) {
+    if (!iso) return "—";
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return escapeHtml(iso);
+    return dt.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
+  function showToast(message, type = "success") {
+    const stack = document.getElementById("toast-stack");
+    const toast = document.createElement("div");
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `
+      <div>
+        <div style="font-weight: 600; color: var(--ink-primary); margin-bottom: 2px;">${type === "error" ? "Action Failed" : "Completed"}</div>
+        <div style="color: var(--ink-secondary); font-size: 12.5px;">${escapeHtml(message)}</div>
+      </div>
+      <button type="button" class="icon-btn" aria-label="Dismiss">&times;</button>
+    `;
+    toast.querySelector("button").addEventListener("click", () => toast.remove());
+    stack.appendChild(toast);
+    setTimeout(() => {
+      if (toast.isConnected) toast.remove();
+    }, 4500);
+  }
+
+  async function apiFetch(url, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    const t0 = performance.now();
+    const fetchOpts = {
+      method,
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    };
+    if (options.body !== undefined) {
+      fetchOpts.body = JSON.stringify(options.body);
+    }
+
+    const res = await fetch(url, fetchOpts);
+    const ms = Math.round(performance.now() - t0);
+    let data = {};
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = {};
+    }
+
+    state.apiLogs.unshift({
+      time: new Date().toLocaleTimeString(),
+      method,
+      url,
+      status: res.status,
+      ms,
+    });
+    if (state.apiLogs.length > 30) state.apiLogs.pop();
+
+    if (!res.ok) {
+      const err = new Error(data.error || `Request failed with status ${res.status}`);
+      err.status = res.status;
+      err.payload = data;
+      throw err;
+    }
+    return { data, status: res.status, ms };
+  }
+
+  async function refreshAll() {
+    const [statsRes, booksRes, usersRes, loansRes] = await Promise.all([
+      apiFetch("/api/stats"),
+      apiFetch("/api/books"),
+      apiFetch("/api/users"),
+      apiFetch("/api/loans"),
+    ]);
+    state.stats = statsRes.data;
+    state.books = booksRes.data.books || [];
+    state.users = usersRes.data.users || [];
+    state.loans = loansRes.data.loans || [];
+    renderAll();
+  }
+
+  async function refreshHealth() {
+    const dot = document.getElementById("sidebar-health-dot");
+    const label = document.getElementById("sidebar-health-label");
+    try {
+      const { data, ms } = await apiFetch("/api/health");
+      state.health = data;
+      dot.classList.remove("down");
+      label.textContent = `API ${data.status} · ${ms}ms`;
+      if (state.activeView === "system") renderSystemView();
+    } catch (_) {
+      dot.classList.add("down");
+      label.textContent = "API Unreachable";
+    }
+  }
+
+  function setView(viewName) {
+    if (!VIEW_META[viewName]) return;
+    state.activeView = viewName;
+    document.querySelectorAll(".nav-item").forEach((el) => {
+      el.classList.toggle("active", el.dataset.view === viewName);
+    });
+    document.querySelectorAll(".view-panel").forEach((el) => {
+      el.classList.toggle("active", el.id === `view-${viewName}`);
+    });
+    document.getElementById("topbar-title").textContent = VIEW_META[viewName].title;
+    document.getElementById("topbar-sub").textContent = VIEW_META[viewName].sub;
+    closeMobileSidebar();
+
+    if (viewName === "system") {
+      refreshHealth();
+      renderSystemView();
+    }
+    window.location.hash = viewName;
+  }
+
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add("open");
+    el.setAttribute("aria-hidden", "false");
+  }
+
+  function closeModal(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove("open");
+    el.setAttribute("aria-hidden", "true");
+    el.querySelectorAll(".form-error").forEach((err) => {
+      err.textContent = "";
+      err.classList.remove("visible");
+    });
+  }
+
+  function closeAllModals() {
+    document.querySelectorAll(".modal-backdrop.open").forEach((m) => closeModal(m.id));
+  }
+
+  function showFormError(id, msg) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("visible");
+  }
+
+  function openConfirm({ title, message, buttonLabel = "Delete", onConfirm }) {
+    document.getElementById("confirm-title").textContent = title;
+    document.getElementById("confirm-message").textContent = message;
+    document.getElementById("confirm-accept-btn").textContent = buttonLabel;
+    state.pendingConfirm = onConfirm;
+    openModal("modal-confirm");
+  }
+
+  /* Renderers */
+  function renderNavCounts() {
+    document.getElementById("nav-count-catalog").textContent = state.books.length;
+    document.getElementById("nav-count-patrons").textContent = state.users.length;
+    const activeCount = state.loans.filter((l) => l.status === "ACTIVE").length;
+    document.getElementById("nav-count-loans").textContent = activeCount;
+  }
+
+  function renderKPIs() {
+    const s = state.stats;
+    const util = Number(s.utilization_pct || 0);
+    const radius = 16;
+    const circumference = 2 * Math.PI * radius;
+    const strokeOffset = circumference - (Math.min(100, util) / 100) * circumference;
+
+    document.getElementById("kpi-grid").innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Catalog Holdings</span>
+          <span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg></span>
+        </div>
+        <div class="kpi-value-row">
+          <span class="kpi-value tabular">${escapeHtml(s.total_titles ?? 0)}</span>
+          <span class="badge badge-slate tabular">${escapeHtml(s.total_copies ?? 0)} copies</span>
+        </div>
+        <div class="kpi-foot">
+          <span>Available on shelves</span>
+          <strong class="tabular">${escapeHtml(s.available_copies ?? 0)} / ${escapeHtml(s.total_copies ?? 0)}</strong>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Stock Utilization</span>
+          <span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span>
+        </div>
+        <div class="kpi-value-row">
+          <span class="kpi-value tabular">${util.toFixed(1)}%</span>
+          <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+            <circle cx="20" cy="20" r="${radius}" fill="none" stroke="#e2ded5" stroke-width="4"/>
+            <circle cx="20" cy="20" r="${radius}" fill="none" stroke="#1b365d" stroke-width="4"
+              stroke-dasharray="${circumference.toFixed(2)}"
+              stroke-dashoffset="${strokeOffset.toFixed(2)}"
+              stroke-linecap="round"
+              transform="rotate(-90 20 20)"/>
+          </svg>
+        </div>
+        <div class="kpi-foot">
+          <span>Checked out copies</span>
+          <strong class="tabular">${escapeHtml(s.checked_out_copies ?? 0)} out · ${escapeHtml(s.out_of_stock_titles ?? 0)} depleted</strong>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Active Circulation</span>
+          <span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M21 3l-7 7"/><path d="M3 3l7 7"/><path d="M3 21h18"/></svg></span>
+        </div>
+        <div class="kpi-value-row">
+          <span class="kpi-value tabular">${escapeHtml(s.active_loans ?? 0)}</span>
+          ${(s.overdue_loans || 0) > 0
+            ? `<span class="badge badge-crimson tabular">${s.overdue_loans} overdue</span>`
+            : `<span class="badge badge-emerald">0 overdue</span>`}
+        </div>
+        <div class="kpi-foot">
+          <span>Completed returns</span>
+          <strong class="tabular">${escapeHtml(s.returned_loans ?? 0)} total</strong>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Registered Patrons</span>
+          <span class="kpi-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+        </div>
+        <div class="kpi-value-row">
+          <span class="kpi-value tabular">${escapeHtml(s.total_users ?? 0)}</span>
+          <span class="badge badge-indigo tabular">${escapeHtml(s.faculty_count ?? 0)} Faculty</span>
+        </div>
+        <div class="kpi-foot">
+          <span>Student members</span>
+          <strong class="tabular">${escapeHtml(s.student_count ?? 0)} Students</strong>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCirculationDesk() {
+    const userSel = document.getElementById("desk-user-select");
+    const bookSel = document.getElementById("desk-book-select");
+    const prevUser = userSel.value;
+    const prevBook = bookSel.value;
+
+    userSel.innerHTML = state.users.length
+      ? state.users
+          .map((u) => {
+            const maxQ = u.max_quota || (u.role === "Faculty" ? 5 : 3);
+            return `<option value="${escapeHtml(u.user_id)}">${escapeHtml(u.name)} (${escapeHtml(u.user_id)} · ${escapeHtml(u.role)} ${u.active_loans}/${maxQ})</option>`;
+          })
+          .join("")
+      : `<option value="">No registered patrons</option>`;
+
+    bookSel.innerHTML = state.books.length
+      ? state.books
+          .map((b) => `<option value="${escapeHtml(b.book_id)}" ${b.available_copies <= 0 ? "disabled" : ""}>${escapeHtml(b.title)} (${escapeHtml(b.book_id)} · ${b.available_copies}/${b.total_copies} avail)</option>`)
+          .join("")
+      : `<option value="">Catalog is empty</option>`;
+
+    if (prevUser && state.users.some((u) => u.user_id === prevUser)) userSel.value = prevUser;
+    if (prevBook && state.books.some((b) => b.book_id === prevBook && b.available_copies > 0)) {
+      bookSel.value = prevBook;
+    } else {
+      const firstAvail = state.books.find((b) => b.available_copies > 0);
+      if (firstAvail) bookSel.value = firstAvail.book_id;
+    }
+
+    updateDeskQuotaPreview();
+    renderDeskQuickReturn();
+  }
+
+  function updateDeskQuotaPreview() {
+    const uid = document.getElementById("desk-user-select").value;
+    const user = state.users.find((u) => u.user_id === uid);
+    const preview = document.getElementById("desk-quota-preview");
+    const dueHint = document.getElementById("desk-due-hint");
+    const submitBtn = document.getElementById("desk-checkout-submit");
+
+    if (!user) {
+      preview.innerHTML = `<span class="cell-sub">Register a patron to calculate borrowing quota.</span>`;
+      submitBtn.disabled = true;
+      return;
+    }
+
+    const maxQ = user.max_quota || (user.role === "Faculty" ? 5 : 3);
+    const atLimit = user.active_loans >= maxQ;
+    const blocks = Array.from({ length: maxQ }, (_, i) => {
+      const cls = i < user.active_loans ? (atLimit ? "quota-block full" : "quota-block filled") : "quota-block";
+      return `<span class="${cls}"></span>`;
+    }).join("");
+
+    preview.innerHTML = `
+      <div>
+        <div style="font-size: 13px; font-weight: 600;">${escapeHtml(user.name)} <span class="badge ${user.role === "Faculty" ? "badge-indigo" : "badge-slate"}">${escapeHtml(user.role)}</span></div>
+        <div class="cell-sub">${escapeHtml(user.department || "General")} · ${escapeHtml(user.email)}</div>
+      </div>
+      <div style="text-align: right;">
+        <div class="quota-blocks">${blocks}</div>
+        <div class="cell-sub tabular" style="margin-top: 4px;">${user.active_loans} of ${maxQ} slots used</div>
+      </div>
+    `;
+
+    const days = user.role === "Faculty" ? 30 : 14;
+    dueHint.textContent = atLimit
+      ? `Quota reached (${maxQ}/${maxQ}). Return a book before checking out.`
+      : `Due in ${days} days under ${user.role} circulation policy.`;
+    const hasAvailBook = state.books.some((b) => b.book_id === document.getElementById("desk-book-select").value && b.available_copies > 0);
+    submitBtn.disabled = atLimit || !hasAvailBook;
+  }
+
+  function renderDeskQuickReturn() {
+    const container = document.getElementById("desk-active-loans-list");
+    const activeLoans = state.loans.filter((l) => l.status === "ACTIVE");
+    if (!activeLoans.length) {
+      container.innerHTML = `
+        <div class="empty-state" style="padding: 28px 12px;">
+          <h4>No books currently checked out</h4>
+          <p>All catalog copies are accounted for on shelves.</p>
+        </div>`;
+      return;
+    }
+    container.innerHTML = activeLoans
+      .map((l) => `
+        <div class="activity-item">
+          <div style="min-width: 0;">
+            <div class="cell-title">${escapeHtml(l.book_title || l.book_id)}</div>
+            <div class="cell-sub">
+              <span class="mono">${escapeHtml(l.loan_id)}</span> · Borrowed by <strong>${escapeHtml(l.user_name || l.user_id)}</strong> · Due ${formatDate(l.due_at)}
+              ${l.is_overdue ? `<span class="badge badge-crimson" style="margin-left: 4px;">Overdue ${l.overdue_days}d</span>` : ""}
+            </div>
+          </div>
+          <button type="button" class="btn btn-emerald btn-sm" data-return-loan="${escapeHtml(l.loan_id)}" data-return-user="${escapeHtml(l.user_id)}" data-return-book="${escapeHtml(l.book_id)}">
+            Return
+          </button>
+        </div>
+      `)
+      .join("");
+  }
+
+  function renderOverviewSide() {
+    const cats = state.stats.categories || {};
+    const totalCopies = state.stats.total_copies || 1;
+    document.getElementById("utilization-badge").textContent = `${Number(state.stats.utilization_pct || 0).toFixed(1)}% in circulation`;
+
+    const catEntries = Object.entries(cats);
+    document.getElementById("category-breakdown").innerHTML = catEntries.length
+      ? catEntries
+          .map(([name, info]) => {
+            const pct = Math.round((info.copies / totalCopies) * 100);
+            return `
+              <div class="cat-row">
+                <div class="cat-head">
+                  <span style="font-weight: 600;">${escapeHtml(name)}</span>
+                  <span class="cell-sub tabular" style="margin: 0;">${info.available}/${info.copies} avail · ${info.titles} ${info.titles === 1 ? "title" : "titles"}</span>
+                </div>
+                <div class="cat-bar"><div class="cat-bar-inner" style="width: ${pct}%;"></div></div>
+              </div>
+            `;
+          })
+          .join("")
+      : `<div class="cell-sub">No catalog categories available.</div>`;
+
+    const recent = state.loans.slice(0, 5);
+    document.getElementById("recent-activity-list").innerHTML = recent.length
+      ? recent
+          .map((l) => `
+            <div class="activity-item">
+              <div style="min-width: 0;">
+                <div class="cell-title" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(l.book_title || l.book_id)}</div>
+                <div class="cell-sub">${escapeHtml(l.user_name || l.user_id)} · <span class="mono">${escapeHtml(l.loan_id)}</span> · ${formatDateTime(l.status === "RETURNED" ? l.returned_at : l.borrowed_at)}</div>
+              </div>
+              <span class="badge ${l.status === "RETURNED" ? "badge-emerald" : l.is_overdue ? "badge-crimson" : "badge-amber"}">${l.status === "ACTIVE" && l.is_overdue ? "OVERDUE" : escapeHtml(l.status)}</span>
+            </div>
+          `)
+          .join("")
+      : `<div class="cell-sub">No circulation transactions recorded yet. Check out a book from the Circulation Desk.</div>`;
+  }
+
+  function getFilteredBooks() {
+    const q = state.filters.catalogQuery.toLowerCase().trim();
+    const cat = state.filters.catalogCategory;
+    const avail = state.filters.catalogAvail;
+    return state.books.filter((b) => {
+      if (cat && (b.category || "General") !== cat) return false;
+      if (avail === "available" && b.available_copies <= 0) return false;
+      if (avail === "low" && !(b.available_copies > 0 && b.available_copies <= 2)) return false;
+      if (avail === "out_of_stock" && b.available_copies > 0) return false;
+      if (q) {
+        const hay = `${b.book_id} ${b.title} ${b.author} ${b.isbn} ${b.category || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderCatalog() {
+    const catSelect = document.getElementById("catalog-category-filter");
+    const currentCat = catSelect.value;
+    const uniqueCats = [...new Set(state.books.map((b) => b.category || "General"))].sort();
+    catSelect.innerHTML = `<option value="">All Categories</option>` + uniqueCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    if (uniqueCats.includes(currentCat)) catSelect.value = currentCat;
+
+    const books = getFilteredBooks();
+    const container = document.getElementById("catalog-container");
+
+    if (!books.length) {
+      container.innerHTML = `
+        <div class="card">
+          <div class="empty-state">
+            <h4>No matching titles found</h4>
+            <p>Adjust your search terms or register a new title into the catalog.</p>
+          </div>
+        </div>`;
+      return;
+    }
+
+    if (state.catalogMode === "cards") {
+      container.innerHTML = `<div class="cards-grid">` + books.map((b) => {
+        const pct = Math.round((b.available_copies / Math.max(1, b.total_copies)) * 100);
+        const statusBadge = b.available_copies === 0
+          ? `<span class="badge badge-crimson">Out of stock</span>`
+          : b.available_copies <= 2
+            ? `<span class="badge badge-amber">Low stock (${b.available_copies})</span>`
+            : `<span class="badge badge-emerald">${b.available_copies} available</span>`;
+        const loanedOut = b.total_copies - b.available_copies;
+        return `
+          <div class="book-card">
+            <div>
+              <div class="book-card-head">
+                <span class="badge badge-slate mono">${escapeHtml(b.book_id)}</span>
+                ${statusBadge}
+              </div>
+              <h3 class="book-card-title">${escapeHtml(b.title)}</h3>
+              <div class="cell-sub">${escapeHtml(b.author)}</div>
+            </div>
+            <div>
+              <div style="display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-secondary); margin-bottom: 4px;">
+                <span>${escapeHtml(b.category || "General")}</span>
+                <span class="tabular">${b.available_copies}/${b.total_copies} copies</span>
+              </div>
+              <div class="stock-bar-wrap" style="width: 100%;">
+                <div class="stock-bar-fill ${b.available_copies === 0 ? "empty" : b.available_copies <= 2 ? "low" : ""}" style="width: ${pct}%;"></div>
+              </div>
+              <div class="book-card-meta" style="margin-top: 12px;">
+                <span class="mono">ISBN ${escapeHtml(b.isbn)}</span>
+                <span class="mono">Shelf ${escapeHtml(b.shelf_location || "Main")}</span>
+              </div>
+              <div class="book-card-actions" style="margin-top: 12px;">
+                <button type="button" class="btn btn-primary btn-sm" data-quick-borrow="${escapeHtml(b.book_id)}" ${b.available_copies <= 0 ? "disabled" : ""}>Check Out</button>
+                <div style="display: flex; gap: 4px;">
+                  <button type="button" class="btn btn-secondary btn-sm" data-edit-book="${escapeHtml(b.book_id)}">Edit</button>
+                  <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-book="${escapeHtml(b.book_id)}" ${loanedOut > 0 ? 'disabled title="Cannot delete while copies are loaned"' : ""}>Delete</button>
+                </div>
+              </div>
+            </div>
+          </div>`;
+      }).join("") + `</div>`;
+      return;
+    }
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Title & Author</th>
+                <th>Category & Shelf</th>
+                <th>ISBN</th>
+                <th>Inventory</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${books.map((b) => {
+                const pct = Math.round((b.available_copies / Math.max(1, b.total_copies)) * 100);
+                const loanedOut = b.total_copies - b.available_copies;
+                const fillCls = b.available_copies === 0 ? "empty" : b.available_copies <= 2 ? "low" : "";
+                return `
+                  <tr>
+                    <td><span class="badge badge-slate mono">${escapeHtml(b.book_id)}</span></td>
+                    <td>
+                      <div class="cell-title">${escapeHtml(b.title)}</div>
+                      <div class="cell-sub">${escapeHtml(b.author)}</div>
+                    </td>
+                    <td>
+                      <div>${escapeHtml(b.category || "General")}</div>
+                      <div class="cell-sub mono">Shelf ${escapeHtml(b.shelf_location || "Main Stack")}</div>
+                    </td>
+                    <td><span class="mono">${escapeHtml(b.isbn)}</span></td>
+                    <td>
+                      <div class="tabular" style="font-size: 12.5px; font-weight: 600;">${b.available_copies} / ${b.total_copies} avail</div>
+                      <div class="stock-bar-wrap"><div class="stock-bar-fill ${fillCls}" style="width: ${pct}%;"></div></div>
+                    </td>
+                    <td style="text-align: right; white-space: nowrap;">
+                      <button type="button" class="btn btn-primary btn-sm" data-quick-borrow="${escapeHtml(b.book_id)}" ${b.available_copies <= 0 ? "disabled" : ""}>Check Out</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-edit-book="${escapeHtml(b.book_id)}">Edit</button>
+                      <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-book="${escapeHtml(b.book_id)}" ${loanedOut > 0 ? 'disabled title="Cannot delete while copies are loaned"' : ""}>Delete</button>
+                    </td>
+                  </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  function renderPatrons() {
+    const q = state.filters.patronsQuery.toLowerCase().trim();
+    const role = state.filters.patronsRole;
+    const patrons = state.users.filter((u) => {
+      if (role && u.role !== role) return false;
+      if (q) {
+        const hay = `${u.user_id} ${u.name} ${u.email} ${u.department || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const container = document.getElementById("patrons-container");
+    if (!patrons.length) {
+      container.innerHTML = `
+        <div class="card">
+          <div class="empty-state">
+            <h4>No matching patrons</h4>
+            <p>Register a Student or Faculty member to start issuing books.</p>
+          </div>
+        </div>`;
+      return;
+    }
+
+    container.innerHTML = `<div class="patron-grid">` + patrons.map((u) => {
+      const maxQ = u.max_quota || (u.role === "Faculty" ? 5 : 3);
+      const atLimit = u.active_loans >= maxQ;
+      const blocks = Array.from({ length: maxQ }, (_, i) => {
+        const cls = i < u.active_loans ? (atLimit ? "quota-block full" : "quota-block filled") : "quota-block";
+        return `<span class="${cls}"></span>`;
+      }).join("");
+      const userLoans = state.loans.filter((l) => l.user_id === u.user_id && l.status === "ACTIVE");
+
+      return `
+        <div class="patron-card">
+          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;">
+            <div>
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
+                <span class="badge badge-slate mono">${escapeHtml(u.user_id)}</span>
+                <span class="badge ${u.role === "Faculty" ? "badge-indigo" : "badge-slate"}">${escapeHtml(u.role)}</span>
+              </div>
+              <div class="cell-title" style="font-size: 15px;">${escapeHtml(u.name)}</div>
+              <div class="cell-sub">${escapeHtml(u.email)} · ${escapeHtml(u.department || "General")}</div>
+            </div>
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-user="${escapeHtml(u.user_id)}" ${u.active_loans > 0 ? 'disabled title="Return active loans before removing patron"' : ""}>Delete</button>
+          </div>
+
+          <div style="display: flex; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--border-hairline);">
+            <span style="font-size: 12px; font-weight: 600; color: var(--ink-secondary);">Borrowing Quota</span>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <div class="quota-blocks">${blocks}</div>
+              <span class="mono tabular">${u.active_loans}/${maxQ}</span>
+            </div>
+          </div>
+
+          ${userLoans.length ? `
+            <div class="patron-loans-box">
+              ${userLoans.map((l) => `
+                <div class="patron-loan-row">
+                  <div style="min-width: 0;">
+                    <div style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(l.book_title || l.book_id)}</div>
+                    <div class="cell-sub">Due ${formatDate(l.due_at)} ${l.is_overdue ? "· Overdue" : ""}</div>
+                  </div>
+                  <button type="button" class="btn btn-emerald btn-sm" data-return-loan="${escapeHtml(l.loan_id)}" data-return-user="${escapeHtml(l.user_id)}" data-return-book="${escapeHtml(l.book_id)}">Return</button>
+                </div>
+              `).join("")}
+            </div>
+          ` : `<div class="cell-sub" style="padding: 8px 0;">No books currently checked out.</div>`}
+        </div>`;
+    }).join("") + `</div>`;
+  }
+
+  function renderLoans() {
+    const status = state.filters.loansStatus;
+    const q = state.filters.loansQuery.toLowerCase().trim();
+    const loans = state.loans.filter((l) => {
+      if (status === "OVERDUE" && !(l.status === "ACTIVE" && l.is_overdue)) return false;
+      if (status && status !== "OVERDUE" && l.status !== status) return false;
+      if (q) {
+        const hay = `${l.loan_id} ${l.user_id} ${l.user_name || ""} ${l.book_id} ${l.book_title || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const container = document.getElementById("loans-table-container");
+    if (!loans.length) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <h4>No circulation records match this filter</h4>
+          <p>Check out a book from the Circulation Desk to create a tracked loan.</p>
+        </div>`;
+      return;
+    }
+
+    container.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>Loan ID</th>
+            <th>Patron</th>
+            <th>Book</th>
+            <th>Borrowed</th>
+            <th>Due Date</th>
+            <th>Returned</th>
+            <th>Fine</th>
+            <th>Status</th>
+            <th style="text-align: right;">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${loans.map((l) => {
+            const statusPill = l.status === "RETURNED"
+              ? `<span class="badge badge-emerald">RETURNED</span>`
+              : l.is_overdue
+                ? `<span class="badge badge-crimson">OVERDUE (${l.overdue_days}d)</span>`
+                : `<span class="badge badge-amber">ACTIVE</span>`;
+            return `
+              <tr>
+                <td><span class="badge badge-slate mono">${escapeHtml(l.loan_id)}</span></td>
+                <td>
+                  <div class="cell-title">${escapeHtml(l.user_name || l.user_id)}</div>
+                  <div class="cell-sub mono">${escapeHtml(l.user_id)}</div>
+                </td>
+                <td>
+                  <div class="cell-title">${escapeHtml(l.book_title || l.book_id)}</div>
+                  <div class="cell-sub mono">${escapeHtml(l.book_id)}</div>
+                </td>
+                <td class="tabular">${formatDateTime(l.borrowed_at)}</td>
+                <td class="tabular">${formatDate(l.due_at)}</td>
+                <td class="tabular">${formatDateTime(l.returned_at)}</td>
+                <td class="mono tabular">$${Number(l.fine_amount || 0).toFixed(2)}</td>
+                <td>${statusPill}</td>
+                <td style="text-align: right;">
+                  ${l.status === "ACTIVE"
+                    ? `<button type="button" class="btn btn-emerald btn-sm" data-return-loan="${escapeHtml(l.loan_id)}" data-return-user="${escapeHtml(l.user_id)}" data-return-book="${escapeHtml(l.book_id)}">Mark Returned</button>`
+                    : `<span class="cell-sub">Closed</span>`}
+                </td>
+              </tr>`;
+          }).join("")}
+        </tbody>
+      </table>`;
+  }
+
+  function renderSystemView() {
+    const h = state.health;
+    const cards = document.getElementById("system-runtime-cards");
+    const viewer = document.getElementById("health-json-viewer");
+
+    if (h) {
+      const rt = h.runtime || {};
+      cards.innerHTML = `
+        <div style="padding: 12px; border-radius: 8px; border: 1px solid var(--border-hairline); background: var(--bg-canvas);">
+          <div class="kpi-label">Service Status</div>
+          <div style="font-weight: 700; margin-top: 4px; color: var(--emerald-text);">${escapeHtml(h.status)} · v${escapeHtml(h.version)}</div>
+        </div>
+        <div style="padding: 12px; border-radius: 8px; border: 1px solid var(--border-hairline); background: var(--bg-canvas);">
+          <div class="kpi-label">Python Runtime</div>
+          <div class="mono" style="font-weight: 700; margin-top: 4px;">Python ${escapeHtml(rt.python || "3.11")}</div>
+        </div>
+        <div style="padding: 12px; border-radius: 8px; border: 1px solid var(--border-hairline); background: var(--bg-canvas);">
+          <div class="kpi-label">Pod / Hostname</div>
+          <div class="mono" style="font-weight: 700; margin-top: 4px;">${escapeHtml(rt.hostname || "localhost")}</div>
+        </div>
+        <div style="padding: 12px; border-radius: 8px; border: 1px solid var(--border-hairline); background: var(--bg-canvas);">
+          <div class="kpi-label">Persistence Mode</div>
+          <div class="mono" style="font-weight: 700; margin-top: 4px;">${escapeHtml(rt.storage || "in-memory")}</div>
+        </div>
+      `;
+      viewer.textContent = JSON.stringify(h, null, 2);
+    }
+
+    const logWrap = document.getElementById("api-audit-table");
+    logWrap.innerHTML = state.apiLogs.length
+      ? `<table>
+          <thead><tr><th>Time</th><th>Method</th><th>Endpoint</th><th>Status</th><th>Latency</th></tr></thead>
+          <tbody>
+            ${state.apiLogs.map((row) => `
+              <tr>
+                <td class="mono">${escapeHtml(row.time)}</td>
+                <td><span class="badge badge-slate mono">${escapeHtml(row.method)}</span></td>
+                <td class="mono">${escapeHtml(row.url)}</td>
+                <td><span class="badge ${row.status < 400 ? "badge-emerald" : "badge-crimson"} mono">${row.status}</span></td>
+                <td class="mono tabular">${row.ms} ms</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`
+      : `<div class="empty-state" style="padding: 24px;"><p>No API requests logged in this browser session yet.</p></div>`;
+  }
+
+  function renderAll() {
+    renderNavCounts();
+    renderKPIs();
+    renderCirculationDesk();
+    renderOverviewSide();
+    renderCatalog();
+    renderPatrons();
+    renderLoans();
+    if (state.activeView === "system") renderSystemView();
+  }
+
+  /* Mobile sidebar helpers */
+  function openMobileSidebar() {
+    document.getElementById("sidebar").classList.add("open");
+    document.getElementById("sidebar-overlay").classList.add("open");
+  }
+
+  function closeMobileSidebar() {
+    document.getElementById("sidebar").classList.remove("open");
+    document.getElementById("sidebar-overlay").classList.remove("open");
+  }
+
+  /* Event Bindings */
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => setView(btn.dataset.view));
+  });
+
+  document.querySelectorAll("[data-nav-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => setView(btn.dataset.navJump));
+  });
+
+  document.getElementById("mobile-menu-btn").addEventListener("click", openMobileSidebar);
+  document.getElementById("sidebar-overlay").addEventListener("click", closeMobileSidebar);
+
+  document.querySelectorAll("[data-desk-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.deskTab = btn.dataset.deskTab;
+      document.querySelectorAll("[data-desk-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      document.getElementById("desk-pane-checkout").style.display = state.deskTab === "checkout" ? "block" : "none";
+      document.getElementById("desk-pane-return").style.display = state.deskTab === "return" ? "block" : "none";
+    });
+  });
+
+  document.getElementById("desk-user-select").addEventListener("change", updateDeskQuotaPreview);
+  document.getElementById("desk-book-select").addEventListener("change", updateDeskQuotaPreview);
+
+  document.getElementById("desk-checkout-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("desk-checkout-error");
+    errEl.classList.remove("visible");
+    const user_id = document.getElementById("desk-user-select").value;
+    const book_id = document.getElementById("desk-book-select").value;
+    try {
+      const { data } = await apiFetch("/api/borrow", { method: "POST", body: { user_id, book_id } });
+      showToast(`${data.loan.book_title} checked out (${data.loan.loan_id}).`);
+      await refreshAll();
+    } catch (err) {
+      showFormError("desk-checkout-error", err.message);
+    }
+  });
+
+  /* Global & Local Search / Filters */
+  document.getElementById("global-search").addEventListener("input", (e) => {
+    const val = e.target.value;
+    state.filters.catalogQuery = val;
+    document.getElementById("catalog-search").value = val;
+    if (val.trim() && state.activeView !== "catalog") {
+      setView("catalog");
+    }
+    renderCatalog();
+  });
+
+  document.getElementById("catalog-search").addEventListener("input", (e) => {
+    state.filters.catalogQuery = e.target.value;
+    renderCatalog();
+  });
+
+  document.getElementById("catalog-category-filter").addEventListener("change", (e) => {
+    state.filters.catalogCategory = e.target.value;
+    renderCatalog();
+  });
+
+  document.querySelectorAll("#catalog-availability-chips .filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      state.filters.catalogAvail = chip.dataset.avail;
+      document.querySelectorAll("#catalog-availability-chips .filter-chip").forEach((c) => c.classList.toggle("active", c === chip));
+      renderCatalog();
+    });
+  });
+
+  document.querySelectorAll("[data-catalog-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.catalogMode = btn.dataset.catalogMode;
+      document.querySelectorAll("[data-catalog-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderCatalog();
+    });
+  });
+
+  document.getElementById("patrons-search").addEventListener("input", (e) => {
+    state.filters.patronsQuery = e.target.value;
+    renderPatrons();
+  });
+
+  document.querySelectorAll("#patrons-role-chips .filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      state.filters.patronsRole = chip.dataset.role;
+      document.querySelectorAll("#patrons-role-chips .filter-chip").forEach((c) => c.classList.toggle("active", c === chip));
+      renderPatrons();
+    });
+  });
+
+  document.getElementById("loans-search").addEventListener("input", (e) => {
+    state.filters.loansQuery = e.target.value;
+    renderLoans();
+  });
+
+  document.querySelectorAll("#loans-status-chips .filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      state.filters.loansStatus = chip.dataset.status;
+      document.querySelectorAll("#loans-status-chips .filter-chip").forEach((c) => c.classList.toggle("active", c === chip));
+      renderLoans();
+    });
+  });
+
+  /* Modals: Add/Edit Book */
+  function openAddBookModal() {
+    document.getElementById("modal-book-title").textContent = "Add New Catalog Book";
+    document.getElementById("book-mode").value = "create";
+    document.getElementById("book-id-input").disabled = false;
+    document.getElementById("form-book").reset();
+    document.getElementById("book-copies-input").value = 3;
+    document.getElementById("book-shelf-input").value = "Main Stack";
+    document.getElementById("book-category-input").value = "Software Engineering";
+    openModal("modal-book");
+  }
+
+  document.getElementById("btn-open-add-book").addEventListener("click", openAddBookModal);
+  document.getElementById("topbar-add-book").addEventListener("click", openAddBookModal);
+  document.getElementById("btn-open-add-user").addEventListener("click", () => {
+    document.getElementById("form-user").reset();
+    document.getElementById("user-dept-input").value = "Computer Science";
+    openModal("modal-user");
+  });
+
+  document.getElementById("form-book").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const mode = document.getElementById("book-mode").value;
+    const book_id = document.getElementById("book-id-input").value.trim();
+    const payload = {
+      book_id,
+      title: document.getElementById("book-title-input").value.trim(),
+      author: document.getElementById("book-author-input").value.trim(),
+      isbn: document.getElementById("book-isbn-input").value.trim(),
+      total_copies: Number.parseInt(document.getElementById("book-copies-input").value, 10),
+      category: document.getElementById("book-category-input").value.trim(),
+      shelf_location: document.getElementById("book-shelf-input").value.trim(),
+    };
+    try {
+      if (mode === "edit") {
+        await apiFetch(`/api/books/${encodeURIComponent(book_id)}`, { method: "PUT", body: payload });
+        showToast(`Updated catalog record ${book_id}.`);
+      } else {
+        await apiFetch("/api/books", { method: "POST", body: payload });
+        showToast(`Added "${payload.title}" to catalog.`);
+      }
+      closeModal("modal-book");
+      await refreshAll();
+    } catch (err) {
+      showFormError("form-book-error", err.message);
+    }
+  });
+
+  document.getElementById("form-user").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      user_id: document.getElementById("user-id-input").value.trim(),
+      name: document.getElementById("user-name-input").value.trim(),
+      email: document.getElementById("user-email-input").value.trim(),
+      role: document.getElementById("user-role-input").value,
+      department: document.getElementById("user-dept-input").value.trim(),
+    };
+    try {
+      await apiFetch("/api/users", { method: "POST", body: payload });
+      showToast(`Registered ${payload.name} (${payload.role}).`);
+      closeModal("modal-user");
+      await refreshAll();
+    } catch (err) {
+      showFormError("form-user-error", err.message);
+    }
+  });
+
+  document.getElementById("form-quick-borrow").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const book_id = document.getElementById("quick-borrow-book-id").value;
+    const user_id = document.getElementById("quick-borrow-user-select").value;
+    try {
+      const { data } = await apiFetch("/api/borrow", { method: "POST", body: { user_id, book_id } });
+      showToast(`Checked out "${data.loan.book_title}" to ${data.loan.user_name}.`);
+      closeModal("modal-quick-borrow");
+      await refreshAll();
+    } catch (err) {
+      showFormError("form-quick-borrow-error", err.message);
+    }
+  });
+
+  /* Delegated Actions (Return, Quick Borrow, Edit, Delete) */
+  document.addEventListener("click", async (e) => {
+    const closeBtn = e.target.closest("[data-close-modal]");
+    if (closeBtn) {
+      closeModal(closeBtn.dataset.closeModal);
+      return;
+    }
+
+    const returnBtn = e.target.closest("[data-return-loan]");
+    if (returnBtn) {
+      const user_id = returnBtn.dataset.returnUser;
+      const book_id = returnBtn.dataset.returnBook;
+      const loan_id = returnBtn.dataset.returnLoan;
+      try {
+        await apiFetch("/api/return", { method: "POST", body: { user_id, book_id, loan_id } });
+        showToast(`Returned loan ${loan_id}. Inventory updated.`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+      return;
+    }
+
+    const qbBtn = e.target.closest("[data-quick-borrow]");
+    if (qbBtn) {
+      const book = state.books.find((b) => b.book_id === qbBtn.dataset.quickBorrow);
+      if (!book) return;
+      document.getElementById("quick-borrow-book-id").value = book.book_id;
+      document.getElementById("quick-borrow-book-title").textContent = book.title;
+      document.getElementById("quick-borrow-book-meta").textContent = `${book.book_id} · ${book.author} · ${book.available_copies} of ${book.total_copies} available`;
+      document.getElementById("quick-borrow-user-select").innerHTML = state.users.map((u) => {
+        const maxQ = u.max_quota || (u.role === "Faculty" ? 5 : 3);
+        return `<option value="${escapeHtml(u.user_id)}" ${u.active_loans >= maxQ ? "disabled" : ""}>${escapeHtml(u.name)} (${u.active_loans}/${maxQ} · ${escapeHtml(u.role)})</option>`;
+      }).join("");
+      openModal("modal-quick-borrow");
+      return;
+    }
+
+    const editBookBtn = e.target.closest("[data-edit-book]");
+    if (editBookBtn) {
+      const book = state.books.find((b) => b.book_id === editBookBtn.dataset.editBook);
+      if (!book) return;
+      document.getElementById("modal-book-title").textContent = `Edit Book · ${book.book_id}`;
+      document.getElementById("book-mode").value = "edit";
+      document.getElementById("book-id-input").value = book.book_id;
+      document.getElementById("book-id-input").disabled = true;
+      document.getElementById("book-title-input").value = book.title;
+      document.getElementById("book-author-input").value = book.author;
+      document.getElementById("book-isbn-input").value = book.isbn;
+      document.getElementById("book-copies-input").value = book.total_copies;
+      document.getElementById("book-category-input").value = book.category || "General";
+      document.getElementById("book-shelf-input").value = book.shelf_location || "Main Stack";
+      openModal("modal-book");
+      return;
+    }
+
+    const delBookBtn = e.target.closest("[data-delete-book]");
+    if (delBookBtn) {
+      const bookId = delBookBtn.dataset.deleteBook;
+      const book = state.books.find((b) => b.book_id === bookId);
+      openConfirm({
+        title: "Remove Catalog Title",
+        message: `Remove "${book ? book.title : bookId}" (${bookId}) from the library catalog?`,
+        onConfirm: async () => {
+          await apiFetch(`/api/books/${encodeURIComponent(bookId)}`, { method: "DELETE" });
+          showToast(`Removed book ${bookId}.`);
+          await refreshAll();
+        },
+      });
+      return;
+    }
+
+    const delUserBtn = e.target.closest("[data-delete-user]");
+    if (delUserBtn) {
+      const userId = delUserBtn.dataset.deleteUser;
+      const user = state.users.find((u) => u.user_id === userId);
+      openConfirm({
+        title: "Delete Patron Record",
+        message: `Delete patron "${user ? user.name : userId}" (${userId})? This cannot be undone.`,
+        onConfirm: async () => {
+          await apiFetch(`/api/users/${encodeURIComponent(userId)}`, { method: "DELETE" });
+          showToast(`Deleted patron ${userId}.`);
+          await refreshAll();
+        },
+      });
+    }
+  });
+
+  document.getElementById("confirm-accept-btn").addEventListener("click", async () => {
+    if (!state.pendingConfirm) return;
+    const fn = state.pendingConfirm;
+    state.pendingConfirm = null;
+    closeModal("modal-confirm");
+    try {
+      await fn();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  /* Export CSV */
+  document.getElementById("btn-export-loans-csv").addEventListener("click", () => {
+    const header = ["loan_id", "user_id", "user_name", "book_id", "book_title", "borrowed_at", "due_at", "returned_at", "status", "fine_amount"];
+    const rows = state.loans.map((l) => header.map((k) => `"${String(l[k] ?? "").replace(/"/g, '""')}"`).join(","));
+    const csv = [header.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `library-circulation-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast("Exported circulation ledger CSV.");
+  });
+
+  /* System View Controls */
+  document.getElementById("btn-refresh-health").addEventListener("click", refreshHealth);
+  document.getElementById("btn-run-inspector").addEventListener("click", async () => {
+    const endpoint = document.getElementById("inspector-endpoint").value;
+    const out = document.getElementById("inspector-output");
+    const lat = document.getElementById("inspector-latency");
+    try {
+      const { data, status, ms } = await apiFetch(endpoint);
+      lat.textContent = `${status} · ${ms} ms`;
+      out.textContent = JSON.stringify(data, null, 2);
+      renderSystemView();
+    } catch (err) {
+      lat.textContent = `${err.status || 500} · error`;
+      out.textContent = JSON.stringify(err.payload || { error: err.message }, null, 2);
+      renderSystemView();
+    }
+  });
+  document.getElementById("btn-clear-api-log").addEventListener("click", () => {
+    state.apiLogs = [];
+    renderSystemView();
+  });
+
+  /* Backdrop click & Keyboard Shortcuts */
+  document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) closeModal(backdrop.id);
+    });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeAllModals();
+      closeMobileSidebar();
+    } else if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+      e.preventDefault();
+      document.getElementById("global-search").focus();
+    }
+  });
+
+  /* Boot */
+  const hashView = window.location.hash.replace("#", "");
+  if (VIEW_META[hashView]) {
+    setView(hashView);
+  }
+  renderAll();
+  refreshHealth();
+})();
+</script>

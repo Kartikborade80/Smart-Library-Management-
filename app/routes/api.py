@@ -1,0 +1,247 @@
+"""REST API endpoints for Books, Users, Loans, Health, and Analytics."""
+
+from datetime import datetime, timezone
+import os
+import platform
+import socket
+from typing import Any, Dict, Optional, Tuple
+
+from flask import Blueprint, Response, jsonify, request
+
+from app.services.library_service import LibraryService
+
+api_bp = Blueprint("api", __name__)
+
+
+def _get_json_dict() -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[Response, int]]]:
+    """Safely parse a JSON object payload, returning a 400 JSON error on invalid input."""
+    data = request.get_json(silent=True)
+    if data is None:
+        if request.data and request.data.strip():
+            return None, (jsonify({"error": "Malformed JSON payload."}), 400)
+        return {}, None
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "Request body must be a JSON object."}), 400)
+    return data, None
+
+
+def _parse_int_field(
+    value: Any,
+    field_name: str,
+    default: Optional[int] = None,
+) -> int:
+    """Strictly parse integer parameters without accepting booleans or floats."""
+    if value is None:
+        if default is not None:
+            return default
+        raise ValueError(f"Field '{field_name}' must be an integer.")
+    if isinstance(value, bool):
+        raise ValueError(f"Field '{field_name}' must be an integer, not boolean.")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            return int(value.strip())
+        except ValueError as exc:
+            raise ValueError(f"Field '{field_name}' must be a valid integer.") from exc
+    raise ValueError(f"Field '{field_name}' must be a valid integer.")
+
+
+@api_bp.route("/health", methods=["GET"])
+def healthcheck():
+    """Liveness and readiness endpoint for Kubernetes & Docker healthchecks."""
+    storage_mode = (
+        "persistent-json" if os.environ.get("LIBRARY_DATA_FILE", "").strip() else "in-memory"
+    )
+    return jsonify({
+        "status": "UP",
+        "service": "Enterprise Smart Library Management Platform",
+        "version": "1.0.0",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "runtime": {
+            "python": platform.python_version(),
+            "hostname": socket.gethostname(),
+            "storage": storage_mode,
+        },
+    }), 200
+
+
+@api_bp.route("/stats", methods=["GET"])
+def get_stats():
+    """Return real-time circulation and inventory KPIs."""
+    return jsonify(LibraryService.get_stats()), 200
+
+
+@api_bp.route("/users", methods=["GET"])
+def list_users():
+    """List registered patrons with optional search and role filters."""
+    q = request.args.get("q", "")
+    role = request.args.get("role", "")
+    users = LibraryService.list_users(query=q, role=role)
+    return jsonify({"count": len(users), "users": users}), 200
+
+
+@api_bp.route("/users", methods=["POST"])
+def register_user():
+    """Register a new Student or Faculty patron."""
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        user = LibraryService.add_user(
+            user_id=data.get("user_id"),
+            name=data.get("name"),
+            email=data.get("email"),
+            role=data.get("role", "Student"),
+            department=data.get("department", "General"),
+        )
+        return jsonify({"message": "User registered successfully", "user": user}), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/users/<user_id>", methods=["GET"])
+def get_user(user_id):
+    """Retrieve patron details by user ID."""
+    user = LibraryService.get_user(user_id)
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    return jsonify(user), 200
+
+
+@api_bp.route("/users/<user_id>", methods=["DELETE"])
+def delete_user(user_id):
+    """Delete a patron record when no active loans exist."""
+    if not LibraryService.get_user(user_id):
+        return jsonify({"error": f"User '{user_id}' not found."}), 404
+    try:
+        LibraryService.delete_user(user_id)
+        return jsonify({"message": f"User '{user_id}' deleted successfully"}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/books", methods=["GET"])
+def list_books():
+    """Search and list catalog books."""
+    q = request.args.get("q", "")
+    category = request.args.get("category", "")
+    availability = request.args.get("availability", "")
+    books = LibraryService.search_books(q, category=category, availability=availability)
+    return jsonify({"count": len(books), "books": books}), 200
+
+
+@api_bp.route("/books", methods=["POST"])
+def add_book():
+    """Add a new book to the library catalog."""
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        total_copies = (
+            _parse_int_field(data["total_copies"], field_name="total_copies")
+            if "total_copies" in data
+            else 1
+        )
+        book = LibraryService.add_book(
+            book_id=data.get("book_id"),
+            title=data.get("title"),
+            author=data.get("author"),
+            isbn=data.get("isbn"),
+            total_copies=total_copies,
+            category=data.get("category", "General"),
+            shelf_location=data.get("shelf_location", "Main Stack"),
+        )
+        return jsonify({"message": "Book added successfully", "book": book}), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/books/<book_id>", methods=["GET"])
+def get_book(book_id):
+    """Retrieve a single book by ID."""
+    book = LibraryService.get_book(book_id)
+    if not book:
+        return jsonify({"error": "Book not found"}), 404
+    return jsonify(book), 200
+
+
+@api_bp.route("/books/<book_id>", methods=["PUT", "PATCH"])
+def update_book(book_id):
+    """Update book metadata or stock copies."""
+    if not LibraryService.get_book(book_id):
+        return jsonify({"error": f"Book '{book_id}' not found in catalog."}), 404
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        total_copies = None
+        if "total_copies" in data and data["total_copies"] is not None:
+            total_copies = _parse_int_field(data["total_copies"], field_name="total_copies")
+        book = LibraryService.update_book(
+            book_id=book_id,
+            title=data.get("title"),
+            author=data.get("author"),
+            isbn=data.get("isbn"),
+            total_copies=total_copies,
+            category=data.get("category"),
+            shelf_location=data.get("shelf_location"),
+        )
+        return jsonify({"message": "Book updated successfully", "book": book}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/books/<book_id>", methods=["DELETE"])
+def delete_book(book_id):
+    """Delete a book from catalog when no copies are checked out."""
+    if not LibraryService.get_book(book_id):
+        return jsonify({"error": f"Book '{book_id}' not found in catalog."}), 404
+    try:
+        LibraryService.delete_book(book_id)
+        return jsonify({"message": f"Book '{book_id}' deleted successfully"}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/loans", methods=["GET"])
+def list_loans():
+    """List circulation loans filtered by status, user_id, or book_id."""
+    status = request.args.get("status", "")
+    user_id = request.args.get("user_id", "")
+    book_id = request.args.get("book_id", "")
+    loans = LibraryService.list_loans(status=status, user_id=user_id, book_id=book_id)
+    return jsonify({"count": len(loans), "loans": loans}), 200
+
+
+@api_bp.route("/borrow", methods=["POST"])
+def borrow_book():
+    """Check out a book for a registered user."""
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        loan = LibraryService.borrow_book(
+            user_id=data.get("user_id"),
+            book_id=data.get("book_id"),
+        )
+        return jsonify({"message": "Book checked out successfully", "loan": loan}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/return", methods=["POST"])
+def return_book():
+    """Return a borrowed book and update inventory."""
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        loan = LibraryService.return_book(
+            user_id=data.get("user_id"),
+            book_id=data.get("book_id"),
+            loan_id=data.get("loan_id"),
+        )
+        return jsonify({"message": "Book returned successfully", "loan": loan}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
