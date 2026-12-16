@@ -1,0 +1,28 @@
+# Git and local artifacts
+.git/
+.gitignore
+.DS_Store
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+reports/
+venv/
+.venv/
+env/
+ENV/
+
+# Local environment & logs
+.env
+.env.*
+*.log
+data/
+
+# CI/CD & Orchestration files not needed inside app image
+Jenkinsfile
+k8s/
+tests/
