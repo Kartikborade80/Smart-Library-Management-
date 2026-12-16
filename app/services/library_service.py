@@ -1,0 +1,444 @@
+"""Core business logic and circulation state rules for Enterprise Smart Library."""
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from app.models.book import Book
+from app.models.user import ROLE_LOAN_DAYS, ROLE_QUOTAS, User
+from database.db import db
+
+DAILY_OVERDUE_FINE_USD = 1.0
+
+
+class LibraryService:
+    """Encapsulates enterprise business rules for the library system."""
+
+    @staticmethod
+    def _utc_now() -> datetime:
+        return datetime.now(timezone.utc)
+
+    @staticmethod
+    def _parse_iso(ts: Optional[str]) -> Optional[datetime]:
+        if not ts:
+            return None
+        parsed = datetime.fromisoformat(ts)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+
+    @classmethod
+    def _enrich_loan(cls, loan: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
+        """Return a copy of a loan record with computed overdue and fine metadata."""
+        record = dict(loan)
+        ref_time = now or cls._utc_now()
+        due_dt = cls._parse_iso(record.get("due_at"))
+        is_overdue = False
+        overdue_days = 0
+
+        if due_dt is not None:
+            if record.get("status") == "RETURNED":
+                ret_dt = cls._parse_iso(record.get("returned_at")) or ref_time
+                delta_days = (ret_dt - due_dt).days
+            else:
+                delta_days = (ref_time - due_dt).days
+            if delta_days > 0:
+                is_overdue = True
+                overdue_days = delta_days
+
+        book = db.books.get(record.get("book_id", ""))
+        user = db.users.get(record.get("user_id", ""))
+        record.setdefault("book_title", book["title"] if book else record.get("book_id"))
+        record.setdefault("user_name", user["name"] if user else record.get("user_id"))
+        record["is_overdue"] = is_overdue
+        record["overdue_days"] = overdue_days
+        record["fine_amount"] = round(overdue_days * DAILY_OVERDUE_FINE_USD, 2)
+        return record
+
+    @staticmethod
+    def add_user(
+        user_id: str,
+        name: str,
+        email: str,
+        role: str = "Student",
+        department: str = "General",
+    ) -> Dict[str, Any]:
+        """Validate and register a new library patron."""
+        user = User(
+            user_id=user_id,
+            name=name,
+            email=email,
+            role=role,
+            department=department,
+        )
+        with db.lock:
+            if user.user_id in db.users:
+                raise ValueError(f"User with ID '{user.user_id}' already exists.")
+            user_record = user.to_dict()
+            db.users[user.user_id] = user_record
+            db.persist()
+            return dict(user_record)
+
+    @staticmethod
+    def get_user(user_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a user record by ID."""
+        if not isinstance(user_id, str) or not user_id.strip():
+            return None
+        with db.lock:
+            user = db.users.get(user_id.strip())
+            return dict(user) if user else None
+
+    @staticmethod
+    def list_users(query: str = "", role: str = "") -> List[Dict[str, Any]]:
+        """List registered users with optional search query and role filter."""
+        q = (query or "").lower().strip()
+        role_filter = (role or "").strip().lower()
+        with db.lock:
+            results = []
+            for user in db.users.values():
+                if role_filter and user["role"].lower() != role_filter:
+                    continue
+                if q and not (
+                    q in user["user_id"].lower()
+                    or q in user["name"].lower()
+                    or q in user["email"].lower()
+                    or q in user.get("department", "").lower()
+                ):
+                    continue
+                record = dict(user)
+                record.setdefault("max_quota", ROLE_QUOTAS.get(record["role"], 3))
+                record.setdefault("department", "General")
+                results.append(record)
+            return results
+
+    @staticmethod
+    def delete_user(user_id: str) -> bool:
+        """Delete a patron if they have no active book loans."""
+        cleaned_id = user_id.strip() if isinstance(user_id, str) else ""
+        with db.lock:
+            user = db.users.get(cleaned_id)
+            if not user:
+                raise ValueError(f"User '{cleaned_id}' not found.")
+            if user["active_loans"] > 0:
+                raise ValueError(
+                    f"Cannot delete user '{cleaned_id}' with active book loans."
+                )
+            del db.users[cleaned_id]
+            db.persist()
+            return True
+
+    @staticmethod
+    def add_book(
+        book_id: str,
+        title: str,
+        author: str,
+        isbn: str,
+        total_copies: int = 1,
+        category: str = "General",
+        shelf_location: str = "Main Stack",
+    ) -> Dict[str, Any]:
+        """Validate and add a new book title to the catalog."""
+        book = Book(
+            book_id=book_id,
+            title=title,
+            author=author,
+            isbn=isbn,
+            total_copies=total_copies,
+            category=category,
+            shelf_location=shelf_location,
+        )
+        with db.lock:
+            if book.book_id in db.books:
+                raise ValueError(f"Book with ID '{book.book_id}' already exists.")
+            book_record = book.to_dict()
+            db.books[book.book_id] = book_record
+            db.persist()
+            return dict(book_record)
+
+    @staticmethod
+    def get_book(book_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a catalog book by ID."""
+        if not isinstance(book_id, str) or not book_id.strip():
+            return None
+        with db.lock:
+            book = db.books.get(book_id.strip())
+            return dict(book) if book else None
+
+    @staticmethod
+    def update_book(
+        book_id: str,
+        title: Optional[str] = None,
+        author: Optional[str] = None,
+        isbn: Optional[str] = None,
+        total_copies: Optional[int] = None,
+        category: Optional[str] = None,
+        shelf_location: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Update book metadata or total copy inventory safely."""
+        cleaned_id = book_id.strip() if isinstance(book_id, str) else ""
+        with db.lock:
+            existing = db.books.get(cleaned_id)
+            if not existing:
+                raise ValueError(f"Book '{cleaned_id}' not found in catalog.")
+
+            loaned_out = existing["total_copies"] - existing["available_copies"]
+            new_total = existing["total_copies"] if total_copies is None else total_copies
+            if isinstance(new_total, bool) or not isinstance(new_total, int):
+                raise ValueError("Total copies must be an integer.")
+            if new_total < 1:
+                raise ValueError("Total copies must be at least 1.")
+            if new_total < loaned_out:
+                raise ValueError(
+                    f"Cannot reduce total copies below {loaned_out} currently loaned copies."
+                )
+
+            new_available = new_total - loaned_out
+            updated = Book(
+                book_id=existing["book_id"],
+                title=existing["title"] if title is None else title,
+                author=existing["author"] if author is None else author,
+                isbn=existing["isbn"] if isbn is None else isbn,
+                total_copies=new_total,
+                available_copies=new_available,
+                category=(
+                    existing.get("category", "General") if category is None else category
+                ),
+                shelf_location=(
+                    existing.get("shelf_location", "Main Stack")
+                    if shelf_location is None
+                    else shelf_location
+                ),
+            )
+            record = updated.to_dict()
+            db.books[cleaned_id] = record
+            db.persist()
+            return dict(record)
+
+    @staticmethod
+    def delete_book(book_id: str) -> bool:
+        """Remove a book from catalog when no copies are actively loaned out."""
+        cleaned_id = book_id.strip() if isinstance(book_id, str) else ""
+        with db.lock:
+            book = db.books.get(cleaned_id)
+            if not book:
+                raise ValueError(f"Book '{cleaned_id}' not found in catalog.")
+            if book["available_copies"] < book["total_copies"]:
+                raise ValueError(
+                    f"Cannot delete book '{cleaned_id}' while copies are checked out."
+                )
+            del db.books[cleaned_id]
+            db.persist()
+            return True
+
+    @staticmethod
+    def search_books(
+        query: str = "",
+        category: str = "",
+        availability: str = "",
+    ) -> List[Dict[str, Any]]:
+        """Search books by title, author, ISBN, or ID with optional filters."""
+        q = (query or "").lower().strip()
+        cat_filter = (category or "").lower().strip()
+        avail_filter = (availability or "").lower().strip()
+
+        with db.lock:
+            books = []
+            for b in db.books.values():
+                if cat_filter and b.get("category", "General").lower() != cat_filter:
+                    continue
+                if avail_filter == "available" and b["available_copies"] <= 0:
+                    continue
+                if avail_filter == "out_of_stock" and b["available_copies"] > 0:
+                    continue
+                if avail_filter == "low" and not (0 < b["available_copies"] <= 2):
+                    continue
+                if q and not (
+                    q in b["title"].lower()
+                    or q in b["author"].lower()
+                    or q in b["isbn"].lower()
+                    or q in b["book_id"].lower()
+                    or q in b.get("category", "").lower()
+                ):
+                    continue
+                books.append(dict(b))
+            return books
+
+    @classmethod
+    def borrow_book(cls, user_id: str, book_id: str) -> Dict[str, Any]:
+        """Check out a copy of a book to a registered patron under quota rules."""
+        uid = user_id.strip() if isinstance(user_id, str) else ""
+        bid = book_id.strip() if isinstance(book_id, str) else ""
+        with db.lock:
+            user = db.users.get(uid)
+            if not user:
+                raise ValueError(f"User '{uid}' not registered.")
+            book = db.books.get(bid)
+            if not book:
+                raise ValueError(f"Book '{bid}' not found in catalog.")
+
+            # Enforce quota: Students max 3 books, Faculty max 5 books
+            max_quota = ROLE_QUOTAS.get(user["role"], 3)
+            if user["active_loans"] >= max_quota:
+                raise ValueError(f"User loan quota exceeded (Max: {max_quota}).")
+            if book["available_copies"] <= 0:
+                raise ValueError(f"Book '{book['title']}' is currently out of stock.")
+
+            now = cls._utc_now()
+            loan_days = ROLE_LOAN_DAYS.get(user["role"], 14)
+            due_at = (now + timedelta(days=loan_days)).isoformat()
+
+            book["available_copies"] -= 1
+            user["active_loans"] += 1
+            loan_record = {
+                "loan_id": db.next_loan_id(),
+                "user_id": uid,
+                "book_id": bid,
+                "user_name": user["name"],
+                "book_title": book["title"],
+                "borrowed_at": now.isoformat(),
+                "due_at": due_at,
+                "status": "ACTIVE",
+            }
+            db.loans.append(loan_record)
+            db.persist()
+            return cls._enrich_loan(loan_record, now=now)
+
+    @classmethod
+    def return_book(
+        cls,
+        user_id: str,
+        book_id: str,
+        loan_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Return an active loan and restore catalog inventory atomically."""
+        uid = user_id.strip() if isinstance(user_id, str) else ""
+        bid = book_id.strip() if isinstance(book_id, str) else ""
+        lid = loan_id.strip() if isinstance(loan_id, str) else None
+
+        with db.lock:
+            user = db.users.get(uid)
+            book = db.books.get(bid)
+            if not user or not book:
+                raise ValueError("Invalid user or book ID.")
+
+            active_loan = None
+            for loan in db.loans:
+                if loan["status"] != "ACTIVE":
+                    continue
+                if lid and loan["loan_id"] != lid:
+                    continue
+                if loan["user_id"] == uid and loan["book_id"] == bid:
+                    active_loan = loan
+                    break
+
+            if not active_loan:
+                raise ValueError(
+                    f"No active loan found for user '{uid}' and book '{bid}'."
+                )
+
+            now = cls._utc_now()
+            active_loan["status"] = "RETURNED"
+            active_loan["returned_at"] = now.isoformat()
+            enriched = cls._enrich_loan(active_loan, now=now)
+            active_loan["is_overdue"] = enriched["is_overdue"]
+            active_loan["overdue_days"] = enriched["overdue_days"]
+            active_loan["fine_amount"] = enriched["fine_amount"]
+
+            if book["available_copies"] < book["total_copies"]:
+                book["available_copies"] += 1
+            if user["active_loans"] > 0:
+                user["active_loans"] -= 1
+
+            db.persist()
+            return enriched
+
+    @classmethod
+    def list_loans(
+        cls,
+        status: str = "",
+        user_id: str = "",
+        book_id: str = "",
+    ) -> List[Dict[str, Any]]:
+        """Return circulation history filtered by status, user_id, or book_id."""
+        status_filter = (status or "").strip().upper()
+        uid_filter = (user_id or "").strip()
+        bid_filter = (book_id or "").strip()
+        now = cls._utc_now()
+
+        with db.lock:
+            loans = []
+            for loan in reversed(db.loans):
+                if uid_filter and loan["user_id"] != uid_filter:
+                    continue
+                if bid_filter and loan["book_id"] != bid_filter:
+                    continue
+                enriched = cls._enrich_loan(loan, now=now)
+                if status_filter == "OVERDUE":
+                    if enriched["status"] != "ACTIVE" or not enriched["is_overdue"]:
+                        continue
+                elif status_filter and enriched["status"] != status_filter:
+                    continue
+                loans.append(enriched)
+            return loans
+
+    @classmethod
+    def get_stats(cls) -> Dict[str, Any]:
+        """Compute live operational statistics for the library dashboard."""
+        now = cls._utc_now()
+        with db.lock:
+            total_titles = len(db.books)
+            total_copies = sum(b["total_copies"] for b in db.books.values())
+            available_copies = sum(b["available_copies"] for b in db.books.values())
+            checked_out_copies = total_copies - available_copies
+            out_of_stock_titles = sum(
+                1 for b in db.books.values() if b["available_copies"] <= 0
+            )
+
+            total_users = len(db.users)
+            student_count = sum(1 for u in db.users.values() if u["role"] == "Student")
+            faculty_count = sum(1 for u in db.users.values() if u["role"] == "Faculty")
+
+            active_loans = 0
+            returned_loans = 0
+            overdue_loans = 0
+            total_fines = 0.0
+            for loan in db.loans:
+                enriched = cls._enrich_loan(loan, now=now)
+                if enriched["status"] == "ACTIVE":
+                    active_loans += 1
+                    if enriched["is_overdue"]:
+                        overdue_loans += 1
+                elif enriched["status"] == "RETURNED":
+                    returned_loans += 1
+                total_fines += enriched["fine_amount"]
+
+            categories: Dict[str, Dict[str, int]] = {}
+            for b in db.books.values():
+                cat = b.get("category", "General")
+                entry = categories.setdefault(cat, {"titles": 0, "copies": 0, "available": 0})
+                entry["titles"] += 1
+                entry["copies"] += b["total_copies"]
+                entry["available"] += b["available_copies"]
+
+            utilization_pct = (
+                round((checked_out_copies / total_copies) * 100, 1)
+                if total_copies > 0
+                else 0.0
+            )
+
+            return {
+                "total_titles": total_titles,
+                "total_copies": total_copies,
+                "available_copies": available_copies,
+                "checked_out_copies": checked_out_copies,
+                "out_of_stock_titles": out_of_stock_titles,
+                "utilization_pct": utilization_pct,
+                "total_users": total_users,
+                "student_count": student_count,
+                "faculty_count": faculty_count,
+                "active_loans": active_loans,
+                "returned_loans": returned_loans,
+                "overdue_loans": overdue_loans,
+                "total_loans": len(db.loans),
+                "total_fines_usd": round(total_fines, 2),
+                "categories": categories,
+            }

@@ -1,0 +1,216 @@
+<!-- Overview & Circulation Desk -->
+<section id="view-overview" class="view-panel active">
+  <div class="kpi-grid" id="kpi-grid"></div>
+
+  <div class="grid-two-col">
+    <!-- Fast Circulation Workbench -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Circulation Desk</h2>
+          <p class="card-subtitle">Issue or return holdings with automatic role quota validation</p>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="Circulation mode">
+          <button type="button" class="seg-tab active" data-desk-tab="checkout">Check Out</button>
+          <button type="button" class="seg-tab" data-desk-tab="return">Quick Return</button>
+        </div>
+      </div>
+
+      <div class="card-body">
+        <div id="desk-pane-checkout">
+          <form id="desk-checkout-form">
+            <div id="desk-checkout-error" class="form-error"></div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="form-label" for="desk-user-select">Select Patron</label>
+                <select id="desk-user-select" class="form-control" required></select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="desk-book-select">Select Catalog Title</label>
+                <select id="desk-book-select" class="form-control" required></select>
+              </div>
+            </div>
+
+            <div id="desk-quota-preview" class="quota-preview"></div>
+
+            <div style="margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+              <span class="form-hint" id="desk-due-hint">Loan window: 14 days (Student) / 30 days (Faculty)</span>
+              <button type="submit" class="btn btn-primary" id="desk-checkout-submit">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                Confirm Checkout
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div id="desk-pane-return" style="display: none;">
+          <div id="desk-active-loans-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Inventory & Recent Activity -->
+    <div style="display: flex; flex-direction: column; gap: 20px;">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Collection Utilization</h2>
+            <p class="card-subtitle">Stock distribution across technical disciplines</p>
+          </div>
+          <span class="badge badge-slate mono" id="utilization-badge">0% active</span>
+        </div>
+        <div class="card-body" id="category-breakdown"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Recent Circulation Events</h2>
+            <p class="card-subtitle">Latest checkouts and returns</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-nav-jump="loans">View Ledger</button>
+        </div>
+        <div class="card-body">
+          <div class="activity-list" id="recent-activity-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Book Catalog -->
+<section id="view-catalog" class="view-panel">
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <div class="global-search-wrap" style="width: 280px;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="catalog-search" class="global-search-input" style="padding-right: 12px;" type="search" placeholder="Search title, author, ISBN, ID..." />
+      </div>
+      <select id="catalog-category-filter" class="form-control" style="height: 34px; width: auto;">
+        <option value="">All Categories</option>
+      </select>
+      <div class="chip-group" id="catalog-availability-chips">
+        <button type="button" class="filter-chip active" data-avail="">All</button>
+        <button type="button" class="filter-chip" data-avail="available">In Stock</button>
+        <button type="button" class="filter-chip" data-avail="low">Low Stock</button>
+        <button type="button" class="filter-chip" data-avail="out_of_stock">Checked Out</button>
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <div class="seg-tabs">
+        <button type="button" class="seg-tab active" data-catalog-mode="table">Table</button>
+        <button type="button" class="seg-tab" data-catalog-mode="cards">Shelf Cards</button>
+      </div>
+      <button type="button" class="btn btn-primary" id="btn-open-add-book">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        Add Book
+      </button>
+    </div>
+  </div>
+
+  <div id="catalog-container"></div>
+</section>
+
+<!-- Patrons & Quotas -->
+<section id="view-patrons" class="view-panel">
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <div class="global-search-wrap" style="width: 270px;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="patrons-search" class="global-search-input" style="padding-right: 12px;" type="search" placeholder="Search name, email, department, ID..." />
+      </div>
+      <div class="chip-group" id="patrons-role-chips">
+        <button type="button" class="filter-chip active" data-role="">All Patrons</button>
+        <button type="button" class="filter-chip" data-role="Student">Students (Max 3)</button>
+        <button type="button" class="filter-chip" data-role="Faculty">Faculty (Max 5)</button>
+      </div>
+    </div>
+    <button type="button" class="btn btn-primary" id="btn-open-add-user">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>
+      Register Patron
+    </button>
+  </div>
+
+  <div id="patrons-container"></div>
+</section>
+
+<!-- Circulation Ledger -->
+<section id="view-loans" class="view-panel">
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <div class="chip-group" id="loans-status-chips">
+        <button type="button" class="filter-chip active" data-status="">All Transactions</button>
+        <button type="button" class="filter-chip" data-status="ACTIVE">Active Loans</button>
+        <button type="button" class="filter-chip" data-status="OVERDUE">Overdue</button>
+        <button type="button" class="filter-chip" data-status="RETURNED">Returned</button>
+      </div>
+      <div class="global-search-wrap" style="width: 240px;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="loans-search" class="global-search-input" style="padding-right: 12px;" type="search" placeholder="Filter by Loan ID, user, book..." />
+      </div>
+    </div>
+
+    <button type="button" class="btn btn-secondary" id="btn-export-loans-csv">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+      Export CSV
+    </button>
+  </div>
+
+  <div class="card">
+    <div class="table-wrap" id="loans-table-container"></div>
+  </div>
+</section>
+
+<!-- System & API Console -->
+<section id="view-system" class="view-panel">
+  <div class="grid-two-col">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Runtime & Service Health</h2>
+          <p class="card-subtitle">Live probe output from <span class="mono">/api/health</span></p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-health">Probe Now</button>
+      </div>
+      <div class="card-body">
+        <div id="system-runtime-cards" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px;"></div>
+        <pre class="code-viewer" id="health-json-viewer">Loading /api/health...</pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">REST Endpoint Inspector</h2>
+          <p class="card-subtitle">Run live diagnostics against backend endpoints</p>
+        </div>
+        <span class="badge badge-slate mono" id="inspector-latency">-- ms</span>
+      </div>
+      <div class="card-body">
+        <div style="display: flex; gap: 8px; margin-bottom: 12px;">
+          <select id="inspector-endpoint" class="form-control" style="flex: 1;">
+            <option value="/api/health">GET /api/health</option>
+            <option value="/api/stats">GET /api/stats</option>
+            <option value="/api/books">GET /api/books</option>
+            <option value="/api/users">GET /api/users</option>
+            <option value="/api/loans">GET /api/loans</option>
+          </select>
+          <button type="button" class="btn btn-primary" id="btn-run-inspector">Execute</button>
+        </div>
+        <pre class="code-viewer" id="inspector-output">Select an endpoint and click Execute.</pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top: 20px;">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Session API Audit Stream</h2>
+        <p class="card-subtitle">Live trace of requests dispatched from this console</p>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-api-log">Clear Log</button>
+    </div>
+    <div class="table-wrap" id="api-audit-table"></div>
+  </div>
+</section>
