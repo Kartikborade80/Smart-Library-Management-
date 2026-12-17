@@ -136,6 +136,126 @@ class Database:
             "available_copies": 0,
             "shelf_location": "Main Stack",
         }
+        self.books["B006"] = {
+            "book_id": "B006",
+            "title": "Artificial Intelligence: A Modern Approach",
+            "author": "Stuart Russell & Peter Norvig",
+            "isbn": "978-0134610993",
+            "category": "Artificial Intelligence",
+            "total_copies": 5,
+            "available_copies": 3,
+            "shelf_location": "Shelf A1",
+        }
+        self.books["B007"] = {
+            "book_id": "B007",
+            "title": "Hands-On Machine Learning",
+            "author": "Aurélien Géron",
+            "isbn": "978-1098125974",
+            "category": "Machine Learning",
+            "total_copies": 6,
+            "available_copies": 4,
+            "shelf_location": "Shelf A1",
+        }
+        self.books["B008"] = {
+            "book_id": "B008",
+            "title": "Deep Learning",
+            "author": "Ian Goodfellow & Yoshua Bengio",
+            "isbn": "978-0262035613",
+            "category": "Machine Learning",
+            "total_copies": 4,
+            "available_copies": 2,
+            "shelf_location": "Shelf A2",
+        }
+        self.books["B009"] = {
+            "book_id": "B009",
+            "title": "Introduction to Algorithms",
+            "author": "Thomas H. Cormen",
+            "isbn": "978-0262046305",
+            "category": "Computer Science",
+            "total_copies": 4,
+            "available_copies": 1,
+            "shelf_location": "Main Stack",
+        }
+        self.books["B010"] = {
+            "book_id": "B010",
+            "title": "Python Crash Course",
+            "author": "Eric Matthes",
+            "isbn": "978-1718502703",
+            "category": "Programming",
+            "total_copies": 5,
+            "available_copies": 5,
+            "shelf_location": "Shelf B1",
+        }
+        self.books["B011"] = {
+            "book_id": "B011",
+            "title": "Clean Architecture",
+            "author": "Robert C. Martin",
+            "isbn": "978-0134494166",
+            "category": "Software Engineering",
+            "total_copies": 3,
+            "available_copies": 2,
+            "shelf_location": "Main Stack",
+        }
+        self.books["B012"] = {
+            "book_id": "B012",
+            "title": "The Pragmatic Programmer",
+            "author": "David Thomas & Andrew Hunt",
+            "isbn": "978-0135957059",
+            "category": "Software Engineering",
+            "total_copies": 3,
+            "available_copies": 3,
+            "shelf_location": "Main Stack",
+        }
+        self.books["B013"] = {
+            "book_id": "B013",
+            "title": "Database System Concepts",
+            "author": "Abraham Silberschatz",
+            "isbn": "978-0078022159",
+            "category": "Databases",
+            "total_copies": 3,
+            "available_copies": 0,
+            "shelf_location": "Shelf C1",
+        }
+        self.books["B014"] = {
+            "book_id": "B014",
+            "title": "Computer Networking: A Top-Down Approach",
+            "author": "James Kurose & Keith Ross",
+            "isbn": "978-0133594140",
+            "category": "Networking",
+            "total_copies": 5,
+            "available_copies": 2,
+            "shelf_location": "Shelf C2",
+        }
+        self.books["B015"] = {
+            "book_id": "B015",
+            "title": "The Web Application Hacker's Handbook",
+            "author": "Dafydd Stuttard & Marcus Pinto",
+            "isbn": "978-1118026472",
+            "category": "Cybersecurity",
+            "total_copies": 2,
+            "available_copies": 1,
+            "shelf_location": "Shelf D1",
+        }
+        self.books["B016"] = {
+            "book_id": "B016",
+            "title": "Deep Work",
+            "author": "Cal Newport",
+            "isbn": "978-1455586691",
+            "category": "Self-Improvement",
+            "total_copies": 4,
+            "available_copies": 4,
+            "shelf_location": "Main Stack",
+        }
+        self.books["B017"] = {
+            "book_id": "B017",
+            "title": "Zero to One",
+            "author": "Peter Thiel",
+            "isbn": "978-0804139298",
+            "category": "Business & Startups",
+            "total_copies": 4,
+            "available_copies": 3,
+            "shelf_location": "Shelf E1",
+        }
 
         # Reservations dataset
         self.reservations.append({

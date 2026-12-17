@@ -29,7 +29,7 @@ def test_api_list_books(client):
     response = client.get("/api/books")
     assert response.status_code == 200
     json_data = response.get_json()
-    assert json_data["count"] == 5
+    assert json_data["count"] == 17
 
 
 def test_api_borrow_endpoint(client):

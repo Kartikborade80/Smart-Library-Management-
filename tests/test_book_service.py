@@ -16,26 +16,29 @@ def run_around_tests():
 
 def test_seeded_books_match_exact_catalog():
     books = LibraryService.search_books()
-    assert len(books) == 5
+    assert len(books) == 17
     assert db.books["B001"]["title"] == "Clean Code"
     assert db.books["B001"]["available_copies"] == 2
     assert db.books["B005"]["available_copies"] == 0
+    assert db.books["B006"]["title"] == "Artificial Intelligence: A Modern Approach"
+    assert db.books["B013"]["available_copies"] == 0
+    assert db.books["B017"]["title"] == "Zero to One"
 
 
 def test_add_book_success():
     book = LibraryService.add_book(
-        book_id="B010",
-        title="Introduction to Algorithms",
-        author="Thomas H. Cormen",
-        isbn="978-0262046305",
+        book_id="B100",
+        title="Release It!",
+        author="Michael T. Nygard",
+        isbn="978-1680502398",
         total_copies=4,
-        category="Computer Science",
-        shelf_location="CS-110",
+        category="Software Engineering",
+        shelf_location="SE-110",
     )
-    assert book["book_id"] == "B010"
+    assert book["book_id"] == "B100"
     assert book["total_copies"] == 4
     assert book["available_copies"] == 4
-    assert book["category"] == "Computer Science"
+    assert book["category"] == "Software Engineering"
 
 
 def test_add_book_validation_errors():
@@ -53,17 +56,17 @@ def test_add_book_validation_errors():
 
 
 def test_search_books_by_query_and_filters():
-    results = LibraryService.search_books("Pragmatic")
+    results = LibraryService.search_books("Deep Learning")
     assert len(results) == 1
-    assert results[0]["book_id"] == "B004"
+    assert results[0]["book_id"] == "B008"
 
     isbn_results = LibraryService.search_books("978-0735211292")
     assert len(isbn_results) == 1
     assert isbn_results[0]["book_id"] == "B003"
 
-    cat_results = LibraryService.search_books(category="History")
+    cat_results = LibraryService.search_books(category="Cybersecurity")
     assert len(cat_results) == 1
-    assert cat_results[0]["book_id"] == "B005"
+    assert cat_results[0]["book_id"] == "B015"
 
 
 def test_update_book_and_stock_constraints():
