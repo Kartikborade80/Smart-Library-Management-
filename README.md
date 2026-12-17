@@ -139,3 +139,5 @@ kubectl get pods -l app=library-platform -o wide
 kubectl get svc library-service
 minikube service library-service --url
 ```
+
+Automated CI/CD deployment verification completed using Jenkins and Kubernetes.
