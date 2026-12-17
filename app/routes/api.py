@@ -1,4 +1,4 @@
-"""REST API endpoints for Books, Users, Loans, Reservations, and Analytics."""
+"""REST API endpoints for Books, Users, Loans, Reservations, Config, and Analytics."""
 
 from datetime import datetime, timezone
 import os
@@ -72,6 +72,55 @@ def get_stats():
     return jsonify(LibraryService.get_stats()), 200
 
 
+@api_bp.route("/config/ids", methods=["GET"])
+def get_id_config():
+    """Return current auto-ID generation rules and live ID previews."""
+    return jsonify(LibraryService.get_id_config()), 200
+
+
+@api_bp.route("/config/ids", methods=["PUT", "PATCH"])
+def update_id_config():
+    """Update auto-ID generation configuration for Student/Faculty/Standard members."""
+    data, err = _get_json_dict()
+    if err:
+        return err
+    try:
+        padding = None
+        if "padding" in data and data["padding"] is not None:
+            padding = _parse_int_field(data["padding"], field_name="padding")
+        cfg = LibraryService.update_id_config(
+            auto_generate=data.get("auto_generate"),
+            student_prefix=data.get("student_prefix"),
+            faculty_prefix=data.get("faculty_prefix"),
+            standard_prefix=data.get("standard_prefix"),
+            separator=data.get("separator"),
+            padding=padding,
+        )
+        return jsonify({
+            "message": "ID generation configuration updated",
+            "config": cfg,
+        }), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/users/next-id", methods=["GET"])
+def get_next_member_id():
+    """Preview the next auto-generated Member ID for a given membership role."""
+    role = request.args.get("role", "Student")
+    try:
+        next_id = LibraryService.get_next_member_id(role=role)
+        return jsonify({"role": role, "next_id": next_id}), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@api_bp.route("/books/next-id", methods=["GET"])
+def get_next_book_id():
+    """Preview the next auto-generated Book ID."""
+    return jsonify({"next_id": LibraryService.get_next_book_id()}), 200
+
+
 @api_bp.route("/users", methods=["GET"])
 def list_users():
     """List registered members with optional search, role, and status filters."""
@@ -84,12 +133,19 @@ def list_users():
 
 @api_bp.route("/users", methods=["POST"])
 def register_user():
-    """Register a new Student, Faculty, or Standard member."""
+    """Register a new Student, Faculty, or Standard member (supports auto-generated ID)."""
     data, err = _get_json_dict()
     if err:
         return err
     try:
-        user_id = data.get("user_id") if "user_id" in data else data.get("member_id")
+        has_explicit_id = "user_id" in data or "member_id" in data
+        raw_id = data.get("user_id") if "user_id" in data else data.get("member_id")
+        auto_id = bool(data.get("auto_id", False))
+        if not has_explicit_id or (raw_id is None and data.get("auto_id") is not False):
+            auto_id = True
+        elif isinstance(raw_id, str) and raw_id == "" and data.get("auto_id") is True:
+            auto_id = True
+
         name = data.get("name") if "name" in data else data.get("full_name")
         role = (
             data.get("role")
@@ -97,13 +153,14 @@ def register_user():
             else data.get("membership_type", "Student")
         )
         user = LibraryService.add_user(
-            user_id=user_id,
+            user_id=raw_id,
             name=name,
             email=data.get("email"),
             role=role,
             department=data.get("department", "General"),
             status=data.get("status", "Active"),
             join_date=data.get("join_date", ""),
+            auto_generate_id=auto_id,
         )
         return jsonify({"message": "User registered successfully", "user": user}), 201
     except ValueError as exc:
@@ -183,8 +240,11 @@ def add_book():
             if "available_copies" in data and data["available_copies"] is not None
             else None
         )
+        raw_book_id = data.get("book_id")
+        if "book_id" not in data or (raw_book_id == "" and data.get("auto_id") is True):
+            raw_book_id = None
         book = LibraryService.add_book(
-            book_id=data.get("book_id"),
+            book_id=raw_book_id,
             title=data.get("title"),
             author=data.get("author"),
             isbn=data.get("isbn"),
@@ -209,7 +269,7 @@ def get_book(book_id):
 
 @api_bp.route("/books/<book_id>", methods=["PUT", "PATCH"])
 def update_book(book_id):
-    """Update book metadata or stock copies."""
+    """Update book metadata, total copies, or available copies."""
     if not LibraryService.get_book(book_id):
         return jsonify({"error": f"Book '{book_id}' not found in catalog."}), 404
     data, err = _get_json_dict()
@@ -219,6 +279,11 @@ def update_book(book_id):
         total_copies = None
         if "total_copies" in data and data["total_copies"] is not None:
             total_copies = _parse_int_field(data["total_copies"], field_name="total_copies")
+        available_copies = None
+        if "available_copies" in data and data["available_copies"] is not None:
+            available_copies = _parse_int_field(
+                data["available_copies"], field_name="available_copies"
+            )
         book = LibraryService.update_book(
             book_id=book_id,
             title=data.get("title"),
@@ -227,6 +292,7 @@ def update_book(book_id):
             total_copies=total_copies,
             category=data.get("category"),
             shelf_location=data.get("shelf_location"),
+            available_copies=available_copies,
         )
         return jsonify({"message": "Book updated successfully", "book": book}), 200
     except ValueError as exc:
@@ -235,11 +301,12 @@ def update_book(book_id):
 
 @api_bp.route("/books/<book_id>", methods=["DELETE"])
 def delete_book(book_id):
-    """Delete a book from catalog when no copies are checked out."""
+    """Delete a book from catalog when no active tracked loans exist."""
     if not LibraryService.get_book(book_id):
         return jsonify({"error": f"Book '{book_id}' not found in catalog."}), 404
+    force = request.args.get("force", "").strip().lower() in ("1", "true", "yes")
     try:
-        LibraryService.delete_book(book_id)
+        LibraryService.delete_book(book_id, force=force)
         return jsonify({"message": f"Book '{book_id}' deleted successfully"}), 200
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400

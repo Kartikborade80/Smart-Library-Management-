@@ -69,3 +69,34 @@ def test_list_update_and_delete_user_success():
 
     with pytest.raises(ValueError, match="not found"):
         LibraryService.delete_user("M999")
+
+
+def test_auto_generate_student_and_faculty_member_ids():
+    s1 = LibraryService.add_user(
+        None, "Student One", "s1@example.edu", "Student", auto_generate_id=True
+    )
+    s2 = LibraryService.add_user(
+        None, "Student Two", "s2@example.edu", "Student", auto_generate_id=True
+    )
+    f1 = LibraryService.add_user(
+        None, "Faculty One", "f1@example.edu", "Faculty", auto_generate_id=True
+    )
+    std1 = LibraryService.add_user(
+        None, "Standard One", "std1@example.edu", "Standard", auto_generate_id=True
+    )
+
+    assert s1["user_id"] == "STU-001"
+    assert s2["user_id"] == "STU-002"
+    assert f1["user_id"] == "FAC-001"
+    assert std1["user_id"] == "STD-001"
+
+    # Reconfigure Student prefix to M with no separator -> detects M001..M008 -> M009
+    cfg = LibraryService.update_id_config(
+        student_prefix="M", faculty_prefix="PROF", separator="", padding=3
+    )
+    assert cfg["previews"]["Student"] == "M009"
+    assert cfg["previews"]["Faculty"] == "PROF001"
+    s3 = LibraryService.add_user(
+        None, "Student Nine", "s9@example.edu", "Student", auto_generate_id=True
+    )
+    assert s3["user_id"] == "M009"

@@ -23,6 +23,7 @@ def dashboard():
     initial_users = LibraryService.list_users()
     initial_loans = LibraryService.list_loans()
     initial_reservations = LibraryService.list_reservations()
+    initial_id_config = LibraryService.get_id_config()
     return render_template(
         "dashboard.html",
         stats=initial_stats,
@@ -30,6 +31,7 @@ def dashboard():
         users=initial_users,
         loans=initial_loans,
         reservations=initial_reservations,
+        id_config=initial_id_config,
     )
 
 

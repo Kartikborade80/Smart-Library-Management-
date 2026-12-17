@@ -96,3 +96,24 @@ def test_delete_book_lifecycle():
     LibraryService.return_book("M001", "B004")
     assert LibraryService.delete_book("B004") is True
     assert LibraryService.get_book("B004") is None
+
+
+def test_direct_available_copies_update_and_force_delete():
+    # Update B005 available_copies directly from 0 to 2 -> promotes R001 to Ready
+    updated = LibraryService.update_book("B005", available_copies=2)
+    assert updated["available_copies"] == 2
+    assert updated["total_copies"] == 3
+    ready = LibraryService.list_reservations(status="Ready")
+    assert any(r["reservation_id"] == "R001" for r in ready)
+
+    with pytest.raises(ValueError, match="between 0 and total copies"):
+        LibraryService.update_book("B005", available_copies=5)
+
+    # Seeded B001 has 0 active tracked loans so force=True removes it cleanly
+    assert LibraryService.delete_book("B001", force=True) is True
+    assert LibraryService.get_book("B001") is None
+
+    # Active tracked loan still blocks even force=True until returned
+    LibraryService.borrow_book("M001", "B002")
+    with pytest.raises(ValueError, match="active loan"):
+        LibraryService.delete_book("B002", force=True)

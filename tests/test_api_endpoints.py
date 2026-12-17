@@ -240,3 +240,61 @@ def test_favicon_renewals_user_update_and_reservations(client):
 
     del_res = client.delete(f"/api/reservations/{res_id}")
     assert del_res.status_code == 200
+
+
+def test_api_auto_id_config_and_live_book_availability_delete(client):
+    cfg_get = client.get("/api/config/ids")
+    assert cfg_get.status_code == 200
+    assert cfg_get.get_json()["previews"]["Student"] == "STU-001"
+    assert cfg_get.get_json()["previews"]["Faculty"] == "FAC-001"
+
+    stu_res = client.post(
+        "/api/users",
+        json={
+            "auto_id": True,
+            "name": "Neha Rao",
+            "email": "neha.rao@example.edu",
+            "role": "Student",
+            "department": "Computer Science",
+        },
+    )
+    assert stu_res.status_code == 201
+    assert stu_res.get_json()["user"]["user_id"] == "STU-001"
+
+    fac_res = client.post(
+        "/api/users",
+        json={
+            "name": "Dr. Amitabh Sen",
+            "email": "amitabh.sen@example.edu",
+            "role": "Faculty",
+        },
+    )
+    assert fac_res.status_code == 201
+    assert fac_res.get_json()["user"]["user_id"] == "FAC-001"
+
+    cfg_put = client.put(
+        "/api/config/ids",
+        json={"student_prefix": "ST", "faculty_prefix": "FC", "separator": "_", "padding": 4},
+    )
+    assert cfg_put.status_code == 200
+    assert client.get("/api/users/next-id?role=Student").get_json()["next_id"] == "ST_0001"
+    assert client.get("/api/users/next-id?role=Faculty").get_json()["next_id"] == "FC_0001"
+
+    # Live availability change on B005 (0/3 -> 2/3) promotes R001 to Ready
+    avail_put = client.put("/api/books/B005", json={"available_copies": 2})
+    assert avail_put.status_code == 200
+    assert avail_put.get_json()["book"]["available_copies"] == 2
+    assert any(
+        r["reservation_id"] == "R001" and r["status"] == "Ready"
+        for r in client.get("/api/reservations").get_json()["reservations"]
+    )
+
+    # Live delete with force=true on seeded B001 (0 active tracked loans)
+    del_b001 = client.delete("/api/books/B001?force=true")
+    assert del_b001.status_code == 200
+    assert client.get("/api/books/B001").status_code == 404
+
+    # Active tracked loan blocks delete even with force=true
+    client.post("/api/borrow", json={"member_id": "M001", "book_id": "B002"})
+    blocked = client.delete("/api/books/B002?force=true")
+    assert blocked.status_code == 400

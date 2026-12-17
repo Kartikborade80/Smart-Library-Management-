@@ -115,7 +115,7 @@
   {% include "partials/modals.html" %}
 
   <script id="initial-state" type="application/json">
-    {{ {"stats": stats, "books": books, "users": users, "loans": loans, "reservations": reservations} | tojson }}
+    {{ {"stats": stats, "books": books, "users": users, "loans": loans, "reservations": reservations, "id_config": id_config} | tojson }}
   </script>
   {% include "partials/scripts.html" %}
 </body>

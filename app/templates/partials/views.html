@@ -230,4 +230,61 @@
       </div>
     </div>
   </div>
+
+  <!-- Member ID Auto-Generation Configuration -->
+  <div class="card" style="margin-top: 20px;">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Member ID Auto-Generation Configuration</h2>
+        <p class="card-subtitle">Configure automatic ID prefixes for newly registered Student, Faculty, and Standard members</p>
+      </div>
+      <span class="badge badge-slate mono" id="cfg-preview-badge">STU-001 · FAC-001 · STD-001</span>
+    </div>
+    <div class="card-body">
+      <form id="form-id-config">
+        <div id="form-id-config-error" class="form-error"></div>
+        <div class="form-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
+          <div class="form-group">
+            <label class="form-label" for="cfg-student-prefix">Student ID Prefix</label>
+            <input id="cfg-student-prefix" class="form-control mono" maxlength="10" value="STU" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cfg-faculty-prefix">Faculty ID Prefix</label>
+            <input id="cfg-faculty-prefix" class="form-control mono" maxlength="10" value="FAC" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cfg-standard-prefix">Standard ID Prefix</label>
+            <input id="cfg-standard-prefix" class="form-control mono" maxlength="10" value="STD" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cfg-separator">Separator</label>
+            <select id="cfg-separator" class="form-control">
+              <option value="-">Hyphen (-)</option>
+              <option value="_">Underscore (_)</option>
+              <option value="">None</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cfg-padding">Number Digits</label>
+            <select id="cfg-padding" class="form-control tabular">
+              <option value="2">2 digits (01)</option>
+              <option value="3" selected>3 digits (001)</option>
+              <option value="4">4 digits (0001)</option>
+            </select>
+          </div>
+          <div class="form-group" style="justify-content: flex-end;">
+            <label class="form-label" for="cfg-auto-generate">Default Mode</label>
+            <label style="display: flex; align-items: center; gap: 8px; height: 38px; cursor: pointer;">
+              <input type="checkbox" id="cfg-auto-generate" checked />
+              <span>Auto-generate new member IDs</span>
+            </label>
+          </div>
+        </div>
+        <div style="margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+          <span class="form-hint" id="cfg-live-preview-text">Next IDs — Student: STU-001 · Faculty: FAC-001 · Standard: STD-001</span>
+          <button type="submit" class="btn btn-primary">Save ID Configuration</button>
+        </div>
+      </form>
+    </div>
+  </div>
 </section>

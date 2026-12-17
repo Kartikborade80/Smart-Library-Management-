@@ -1,6 +1,7 @@
 """Core business logic and circulation state rules for Enterprise Smart Library."""
 
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any, Dict, List, Optional
 
 from app.models.book import Book
@@ -10,6 +11,7 @@ from database.db import db
 DAILY_OVERDUE_FINE_USD = 1.0
 MAX_LOAN_RENEWALS = 2
 RENEWAL_EXTENSION_DAYS = 7
+PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,10}$")
 
 
 class LibraryService:
@@ -67,26 +69,105 @@ class LibraryService:
                 break
 
     @staticmethod
+    def get_id_config() -> Dict[str, Any]:
+        """Return current auto-ID generation configuration and sample previews."""
+        with db.lock:
+            cfg = dict(db.id_config)
+            cfg["previews"] = {
+                "Student": db.preview_next_member_id("Student"),
+                "Faculty": db.preview_next_member_id("Faculty"),
+                "Standard": db.preview_next_member_id("Standard"),
+                "Book": db.preview_next_book_id(),
+            }
+            return cfg
+
+    @classmethod
+    def update_id_config(
+        cls,
+        auto_generate: Optional[bool] = None,
+        student_prefix: Optional[str] = None,
+        faculty_prefix: Optional[str] = None,
+        standard_prefix: Optional[str] = None,
+        separator: Optional[str] = None,
+        padding: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Validate and update member auto-ID generation rules."""
+        with db.lock:
+            new_cfg = dict(db.id_config)
+            if auto_generate is not None:
+                if not isinstance(auto_generate, bool):
+                    raise ValueError("'auto_generate' must be a boolean.")
+                new_cfg["auto_generate"] = auto_generate
+
+            for key, raw in (
+                ("student_prefix", student_prefix),
+                ("faculty_prefix", faculty_prefix),
+                ("standard_prefix", standard_prefix),
+            ):
+                if raw is not None:
+                    cleaned = raw.strip().upper() if isinstance(raw, str) else ""
+                    if not PREFIX_PATTERN.match(cleaned):
+                        raise ValueError(
+                            f"Invalid {key}: must be 1-10 alphanumeric, '-' or '_' characters."
+                        )
+                    new_cfg[key] = cleaned
+
+            if separator is not None:
+                if not isinstance(separator, str) or separator not in ("", "-", "_"):
+                    raise ValueError("Separator must be '-', '_', or empty string.")
+                new_cfg["separator"] = separator
+
+            if padding is not None:
+                if (
+                    isinstance(padding, bool)
+                    or not isinstance(padding, int)
+                    or not (2 <= padding <= 6)
+                ):
+                    raise ValueError("Digit padding must be an integer between 2 and 6.")
+                new_cfg["padding"] = padding
+
+            db.id_config = new_cfg
+            db.persist()
+            return cls.get_id_config()
+
+    @staticmethod
+    def get_next_member_id(role: str = "Student") -> str:
+        """Return the next auto-generated member ID for the given role."""
+        normalized_role = User._normalize_role(role)
+        return db.preview_next_member_id(normalized_role)
+
+    @staticmethod
+    def get_next_book_id() -> str:
+        """Return the next auto-generated Book ID."""
+        return db.preview_next_book_id()
+
+    @staticmethod
     def add_user(
-        user_id: str,
+        user_id: Optional[str],
         name: str,
         email: str,
         role: str = "Student",
         department: str = "General",
         status: str = "Active",
         join_date: str = "",
+        auto_generate_id: bool = False,
     ) -> Dict[str, Any]:
-        """Validate and register a new library member."""
-        user = User(
-            user_id=user_id,
-            name=name,
-            email=email,
-            role=role,
-            status=status,
-            join_date=join_date,
-            department=department,
-        )
+        """Validate and register a new library member (auto-generating ID if requested)."""
+        normalized_role = User._normalize_role(role)
         with db.lock:
+            resolved_id = user_id
+            if auto_generate_id or user_id is None:
+                resolved_id = db.preview_next_member_id(normalized_role)
+
+            user = User(
+                user_id=resolved_id,
+                name=name,
+                email=email,
+                role=normalized_role,
+                status=status,
+                join_date=join_date,
+                department=department,
+            )
             if user.user_id in db.users:
                 raise ValueError(f"User with ID '{user.user_id}' already exists.")
             user_record = user.to_dict()
@@ -198,7 +279,7 @@ class LibraryService:
 
     @staticmethod
     def add_book(
-        book_id: str,
+        book_id: Optional[str],
         title: str,
         author: str,
         isbn: str,
@@ -208,17 +289,18 @@ class LibraryService:
         available_copies: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Validate and add a new book title to the catalog."""
-        book = Book(
-            book_id=book_id,
-            title=title,
-            author=author,
-            isbn=isbn,
-            total_copies=total_copies,
-            available_copies=available_copies,
-            category=category,
-            shelf_location=shelf_location,
-        )
         with db.lock:
+            resolved_id = db.preview_next_book_id() if book_id is None else book_id
+            book = Book(
+                book_id=resolved_id,
+                title=title,
+                author=author,
+                isbn=isbn,
+                total_copies=total_copies,
+                available_copies=available_copies,
+                category=category,
+                shelf_location=shelf_location,
+            )
             if book.book_id in db.books:
                 raise ValueError(f"Book with ID '{book.book_id}' already exists.")
             book_record = book.to_dict()
@@ -245,8 +327,9 @@ class LibraryService:
         total_copies: Optional[int] = None,
         category: Optional[str] = None,
         shelf_location: Optional[str] = None,
+        available_copies: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Update book metadata or total copy inventory safely."""
+        """Update book metadata, total stock, or available copies safely."""
         cleaned_id = book_id.strip() if isinstance(book_id, str) else ""
         with db.lock:
             existing = db.books.get(cleaned_id)
@@ -259,12 +342,22 @@ class LibraryService:
                 raise ValueError("Total copies must be an integer.")
             if new_total < 1:
                 raise ValueError("Total copies must be at least 1.")
-            if new_total < loaned_out:
-                raise ValueError(
-                    f"Cannot reduce total copies below {loaned_out} currently loaned copies."
-                )
 
-            new_available = new_total - loaned_out
+            if available_copies is not None:
+                if isinstance(available_copies, bool) or not isinstance(available_copies, int):
+                    raise ValueError("Available copies must be an integer.")
+                if available_copies < 0 or available_copies > new_total:
+                    raise ValueError(
+                        f"Available copies must be between 0 and total copies ({new_total})."
+                    )
+                new_available = available_copies
+            else:
+                if new_total < loaned_out:
+                    raise ValueError(
+                        f"Cannot reduce total copies below {loaned_out} currently loaned copies."
+                    )
+                new_available = new_total - loaned_out
+
             updated = Book(
                 book_id=existing["book_id"],
                 title=existing["title"] if title is None else title,
@@ -289,14 +382,24 @@ class LibraryService:
             return dict(record)
 
     @staticmethod
-    def delete_book(book_id: str) -> bool:
-        """Remove a book from catalog when no copies are actively loaned out."""
+    def delete_book(book_id: str, force: bool = False) -> bool:
+        """Remove a book from catalog; blocks active tracked loans cleanly."""
         cleaned_id = book_id.strip() if isinstance(book_id, str) else ""
         with db.lock:
             book = db.books.get(cleaned_id)
             if not book:
                 raise ValueError(f"Book '{cleaned_id}' not found in catalog.")
-            if book["available_copies"] < book["total_copies"]:
+            active_tracked = sum(
+                1
+                for loan in db.loans
+                if loan["book_id"] == cleaned_id and loan["status"] == "ACTIVE"
+            )
+            if active_tracked > 0:
+                raise ValueError(
+                    f"Cannot delete book '{cleaned_id}' while {active_tracked} "
+                    f"active loan(s) are checked out."
+                )
+            if not force and book["available_copies"] < book["total_copies"]:
                 raise ValueError(
                     f"Cannot delete book '{cleaned_id}' while copies are checked out."
                 )
@@ -357,7 +460,6 @@ class LibraryService:
             if not book:
                 raise ValueError(f"Book '{bid}' not found in catalog.")
 
-            # Enforce quota: Student/Standard max 3 books, Faculty max 5 books
             max_quota = ROLE_QUOTAS.get(user["role"], 3)
             if user["active_loans"] >= max_quota:
                 raise ValueError(f"User loan quota exceeded (Max: {max_quota}).")
@@ -383,7 +485,6 @@ class LibraryService:
             }
             db.loans.append(loan_record)
 
-            # Fulfill any pending/ready reservation held by this user for this title
             for res in db.reservations:
                 if (
                     res["user_id"] == uid
