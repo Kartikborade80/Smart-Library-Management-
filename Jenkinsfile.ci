@@ -1,0 +1,65 @@
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+    }
+
+    stages {
+        stage('Checkout Code') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Setup Python') {
+            steps {
+                sh 'python3 -m venv venv'
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                sh '''
+                    . venv/bin/activate
+                    pip install -r requirements.txt
+                '''
+            }
+        }
+
+        stage('Code Validation') {
+            steps {
+                sh '''
+                    . venv/bin/activate
+                    flake8 app/ database/ --count --select=E9,F63,F7,F82 --show-source --statistics
+                '''
+            }
+        }
+
+        stage('Automated Testing') {
+            steps {
+                sh '''
+                    . venv/bin/activate
+                    mkdir -p reports
+                    python -m pytest -v --cov=app --junitxml=reports/test-results.xml tests/
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true,
+                  testResults: 'reports/test-results.xml'
+        }
+
+        success {
+            echo 'CI Build Successful!'
+        }
+
+        failure {
+            echo 'CI Build Failed!'
+        }
+    }
+}
