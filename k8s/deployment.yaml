@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: library-app
-          image: library-management-platform:v1.0.0
+          image: smart-library-management:v1.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5000
