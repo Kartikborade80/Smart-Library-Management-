@@ -1,0 +1,261 @@
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    environment {
+        PYTHONUNBUFFERED = '1'
+        DOCKER_IMAGE_NAME = 'smart-library-management'
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
+        KUBE_CONTEXT = 'minikube'
+        KUBE_NAMESPACE = 'default'
+        MINIKUBE_CONTAINER = 'minikube'
+    }
+
+    stages {
+
+        stage('Checkout Source Code') {
+            steps {
+                checkout scm
+
+                script {
+                    env.SHORT_COMMIT = sh(
+                        script: 'git rev-parse --short HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    env.IMAGE_TAG = "cicd-${BUILD_NUMBER}-${SHORT_COMMIT}"
+                    env.FULL_IMAGE = "${DOCKER_IMAGE_NAME}:${IMAGE_TAG}"
+                }
+
+                echo "Docker Image: ${FULL_IMAGE}"
+            }
+        }
+
+        stage('Environment Verification') {
+            steps {
+                sh '''
+                    set -e
+
+                    whoami
+                    python3 --version
+                    docker --version
+                    kubectl version --client
+
+                    docker info >/dev/null
+
+                    kubectl --context="$KUBE_CONTEXT" get nodes
+
+                    docker exec "$MINIKUBE_CONTAINER" crictl images
+                '''
+            }
+        }
+
+        stage('Setup Python Environment') {
+            steps {
+                sh '''
+                    set -e
+
+                    rm -rf venv
+
+                    PYTHON_BIN=$(command -v python3.11 || command -v python3)
+
+                    "$PYTHON_BIN" -m venv venv
+
+                    . venv/bin/activate
+
+                    python --version
+                    python -m pip install --upgrade pip
+                '''
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                sh '''
+                    set -e
+
+                    . venv/bin/activate
+
+                    pip install -r requirements.txt
+                '''
+            }
+        }
+
+        stage('Code Validation') {
+            steps {
+                sh '''
+                    set -e
+
+                    . venv/bin/activate
+
+                    flake8 app/ database/ tests/ run.py \
+                        --count \
+                        --select=E9,F63,F7,F82 \
+                        --show-source \
+                        --statistics
+                '''
+            }
+        }
+
+        stage('Automated Testing') {
+            steps {
+                sh '''
+                    set -e
+
+                    . venv/bin/activate
+
+                    mkdir -p reports
+
+                    python -m pytest -v \
+                        --cov=app \
+                        --cov-report=term-missing \
+                        --cov-report=xml:reports/coverage.xml \
+                        --junitxml=reports/test-results.xml \
+                        tests/
+                '''
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                sh '''
+                    set -e
+
+                    docker build -t "$FULL_IMAGE" .
+
+                    docker image inspect "$FULL_IMAGE"
+                '''
+            }
+        }
+
+        stage('Load Image into Kubernetes') {
+            steps {
+                sh '''#!/bin/bash
+                    set -euo pipefail
+
+                    docker save "$FULL_IMAGE" |
+                    docker exec -i "$MINIKUBE_CONTAINER" \
+                        ctr --namespace k8s.io images import -
+
+                    docker exec "$MINIKUBE_CONTAINER" \
+                        crictl images | grep "$IMAGE_TAG"
+                '''
+            }
+        }
+
+        stage('Prepare Kubernetes Manifests') {
+            steps {
+                sh '''
+                    set -e
+
+                    mkdir -p reports
+
+                    kubectl set image \
+                        -f k8s/deployment.yaml \
+                        library-app="$FULL_IMAGE" \
+                        --local \
+                        -o yaml > reports/deployment-rendered.yaml
+
+                    kubectl --context="$KUBE_CONTEXT" \
+                        -n "$KUBE_NAMESPACE" \
+                        apply --dry-run=server \
+                        -f reports/deployment-rendered.yaml
+                '''
+            }
+        }
+
+        stage('Kubernetes Deployment') {
+            steps {
+                sh '''
+                    set -e
+
+                    kubectl --context="$KUBE_CONTEXT" \
+                        -n "$KUBE_NAMESPACE" \
+                        apply -f k8s/service.yaml
+
+                    kubectl --context="$KUBE_CONTEXT" \
+                        -n "$KUBE_NAMESPACE" \
+                        apply -f reports/deployment-rendered.yaml
+
+                    kubectl --context="$KUBE_CONTEXT" \
+                        -n "$KUBE_NAMESPACE" \
+                        rollout status deployment/library-deployment \
+                        --timeout=180s
+                '''
+            }
+        }
+
+        stage('Deployment Health Verification') {
+            steps {
+                sh '''
+                    set -e
+
+                    kubectl --context="$KUBE_CONTEXT" \
+                        -n "$KUBE_NAMESPACE" \
+                        get deployments
+
+                    kubectl --context="$KUBE_CONTEXT" \
+                        -n "$KUBE_NAMESPACE" \
+                        get pods -o wide
+
+                    kubectl --context="$KUBE_CONTEXT" \
+                        -n "$KUBE_NAMESPACE" \
+                        get services
+
+                    NODE_IP=$(docker inspect \
+                        --format='{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+                        "$MINIKUBE_CONTAINER")
+
+                    curl --fail --silent --show-error \
+                        --retry 5 --retry-delay 2 \
+                        "http://${NODE_IP}:30080/api/health" \
+                        > reports/health.json
+
+                    python3 -c 'import json; d=json.load(open("reports/health.json")); assert d["status"] == "UP", d; print(d)'
+
+                    curl --fail --silent --show-error \
+                        "http://${NODE_IP}:30080/api/books" \
+                        > reports/books.json
+
+                    echo "Deployment Health Verification Successful"
+                '''
+            }
+        }
+    }
+
+    post {
+
+        always {
+            junit allowEmptyResults: true,
+                  testResults: 'reports/test-results.xml'
+
+            archiveArtifacts artifacts: 'reports/**/*',
+                             allowEmptyArchive: true
+        }
+
+        success {
+            echo "CI/CD Pipeline Successful!"
+            echo "Deployed Image: ${env.FULL_IMAGE}"
+        }
+
+        failure {
+            echo "CI/CD Pipeline Failed!"
+
+            sh '''
+                kubectl --context="$KUBE_CONTEXT" \
+                    -n "$KUBE_NAMESPACE" get pods || true
+
+                kubectl --context="$KUBE_CONTEXT" \
+                    -n "$KUBE_NAMESPACE" get events \
+                    --sort-by=.lastTimestamp || true
+            '''
+        }
+    }
+}
