@@ -31,11 +31,14 @@ def test_borrow_and_return_book_lifecycle():
 
 
 def test_student_quota_enforcement_and_suspended_block():
-    # Suspended member M004 cannot borrow or reserve
+    # Suspended member cannot borrow or reserve
+    LibraryService.add_user(
+        "M099", "Suspended Member", "susp@example.edu", "Student", status="Suspended"
+    )
     with pytest.raises(ValueError, match="suspended"):
-        LibraryService.borrow_book("M004", "B001")
+        LibraryService.borrow_book("M099", "B001")
     with pytest.raises(ValueError, match="suspended"):
-        LibraryService.add_reservation("M004", "B005")
+        LibraryService.add_reservation("M099", "B005")
 
     # Student M001 quota is 3
     LibraryService.add_book("B10", "Book 1", "Auth", "111", 5)
@@ -52,19 +55,19 @@ def test_student_quota_enforcement_and_suspended_block():
 
 
 def test_faculty_quota_and_out_of_stock():
-    # Faculty M002 quota is 5
+    # Faculty M003 quota is 5
     for idx in range(1, 7):
         LibraryService.add_book(f"BF{idx}", f"Title {idx}", "Auth", f"999-{idx}", 2)
 
     for idx in range(1, 6):
-        LibraryService.borrow_book("M002", f"BF{idx}")
+        LibraryService.borrow_book("M003", f"BF{idx}")
 
     with pytest.raises(ValueError, match="quota exceeded"):
-        LibraryService.borrow_book("M002", "BF6")
+        LibraryService.borrow_book("M003", "BF6")
 
     # B005 starts with 0 available copies
     with pytest.raises(ValueError, match="out of stock"):
-        LibraryService.borrow_book("M003", "B005")
+        LibraryService.borrow_book("M002", "B005")
 
 
 def test_overdue_return_calculates_fine():

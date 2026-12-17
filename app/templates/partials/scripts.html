@@ -331,7 +331,7 @@
           <span class="badge ${user.role === "Faculty" ? "badge-indigo" : "badge-slate"}">${escapeHtml(user.role)}</span>
           <span class="badge ${isSuspended ? "badge-crimson" : "badge-emerald"}">${escapeHtml(user.status || "Active")}</span>
         </div>
-        <div class="cell-sub">${escapeHtml(user.email)} · Joined ${escapeHtml(user.join_date || "—")}</div>
+        <div class="cell-sub">${escapeHtml(user.department || "General")} · ${escapeHtml(user.email)} · Joined ${escapeHtml(user.join_date || "—")}</div>
       </div>
       <div style="text-align: right;">
         <div class="quota-blocks">${blocks}</div>
@@ -602,7 +602,8 @@
                 <span class="badge ${isSuspended ? "badge-crimson" : "badge-emerald"}">${escapeHtml(u.status || "Active")}</span>
               </div>
               <div class="cell-title" style="font-size: 15px;">${escapeHtml(u.name)}</div>
-              <div class="cell-sub">${escapeHtml(u.email)} · Joined ${escapeHtml(u.join_date || "—")}</div>
+              <div class="cell-sub">${escapeHtml(u.department || "General")} · ${escapeHtml(u.email)}</div>
+              <div class="cell-sub">Joined ${escapeHtml(u.join_date || "—")}</div>
             </div>
             <div style="display: flex; gap: 4px;">
               <button type="button" class="btn btn-secondary btn-sm" data-edit-user="${escapeHtml(u.user_id)}">Edit</button>

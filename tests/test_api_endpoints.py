@@ -137,7 +137,8 @@ def test_api_invalid_payloads_return_json_400(client):
     )
     assert bad_copies.status_code == 400
 
-    # Suspended M004 should be rejected with 400
+    # Suspended member should be rejected with 400
+    client.put("/api/users/M004", json={"status": "Suspended"})
     susp_borrow = client.post("/api/borrow", json={"member_id": "M004", "book_id": "B001"})
     assert susp_borrow.status_code == 400
 

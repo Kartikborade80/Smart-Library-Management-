@@ -52,17 +52,17 @@ def test_add_user_validation_errors():
 
 
 def test_list_update_and_delete_user_success():
+    faculty_users = LibraryService.list_users(role="Faculty")
+    assert any(u["user_id"] == "M003" for u in faculty_users)
+
     LibraryService.add_user("M015", "Ada Lovelace", "ada@example.com", "standard")
     standard_users = LibraryService.list_users(role="Standard")
-    assert len(standard_users) >= 2
-    assert any(u["user_id"] == "M003" for u in standard_users)
     assert any(u["user_id"] == "M015" for u in standard_users)
-
-    suspended = LibraryService.list_users(status="Suspended")
-    assert [u["user_id"] for u in suspended] == ["M004"]
 
     updated = LibraryService.update_user("M015", status="Suspended")
     assert updated["status"] == "Suspended"
+    suspended = LibraryService.list_users(status="Suspended")
+    assert [u["user_id"] for u in suspended] == ["M015"]
 
     assert LibraryService.delete_user("M015") is True
     assert LibraryService.get_user("M015") is None
